@@ -39,6 +39,43 @@ class LoadPacksTests(unittest.TestCase):
         self.assertEqual(select_packs(["all"], registry), list(registry))
         self.assertEqual(select_packs(None, registry), list(registry))
 
+    def test_dev_pack_covers_the_main_toolchains(self):
+        services, _ = load_packs(["dev"], registry_path=REGISTRY)
+        for name in (
+            "github", "gitlab", "npm", "pypi", "docker", "huggingface",
+            "crates", "maven", "goproxy", "nuget", "rubygems", "homebrew",
+        ):
+            self.assertIn(name, services, name)
+            self.assertEqual(services[name]["pack"], "dev", name)
+
+    def test_dev_service_ids_do_not_collide_with_ai_pack(self):
+        services, _ = load_packs(["ai", "dev"], registry_path=REGISTRY)
+        # load_packs already rejects duplicates; assert the merge is total.
+        self.assertEqual(len(services), len(set(services)))
+        for name in ("gitlab", "crates", "maven", "goproxy", "nuget", "rubygems", "homebrew"):
+            self.assertIn(name, services, name)
+
+    def test_every_dev_service_has_at_least_one_probe(self):
+        services, _ = load_packs(["dev"], registry_path=REGISTRY)
+        for name, cfg in services.items():
+            probes = cfg.get("probes") or []
+            self.assertTrue(probes, f"{name}: no probes")
+            for probe in probes:
+                self.assertIn(probe.get("type"), ("http", "command"), name)
+                if probe["type"] == "command":
+                    self.assertIn("timeout", probe, name)
+
+    def test_no_domain_is_shared_between_dev_services(self):
+        services, _ = load_packs(["dev"], registry_path=REGISTRY)
+        owner: dict[str, str] = {}
+        for name, cfg in services.items():
+            for domain in cfg.get("known_domains") or []:
+                self.assertNotIn(
+                    domain, owner,
+                    f"{domain} claimed by both {owner.get(domain)} and {name}",
+                )
+                owner[domain] = name
+
     def test_unknown_pack_lists_available_names(self):
         with self.assertRaises(PackError) as ctx:
             load_packs(["nope"], registry_path=REGISTRY)

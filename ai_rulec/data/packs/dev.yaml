@@ -22,6 +22,21 @@ services:
         command: ["git", "ls-remote", "https://github.com/git/git.git", "HEAD"]
         timeout: 15
 
+  gitlab:
+    display_name: GitLab
+    aliases: [gitlab, glab]
+    known_domains:
+      - gitlab.com
+    known_processes: [git, glab]
+    probes:
+      - type: http
+        url: https://gitlab.com/api/v4/version
+        expect: [401]
+      - type: command
+        command: ["git", "ls-remote", "https://gitlab.com/gitlab-org/gitlab.git", "HEAD"]
+        timeout: 15
+        required: false
+
   npm:
     display_name: npm
     aliases: [npm, node]
@@ -77,3 +92,91 @@ services:
       - type: http
         url: https://huggingface.co/api/models?limit=1
         expect: [200]
+
+  crates:
+    display_name: crates.io / Rust
+    aliases: [crates, cargo, rust, rustup]
+    known_domains:
+      - crates.io
+      - static.crates.io
+      - index.crates.io
+      - static.rust-lang.org
+    known_processes: [cargo, rustup]
+    probes:
+      - type: http
+        url: https://index.crates.io/config.json
+        expect: [200]
+      - type: http
+        url: https://static.rust-lang.org/dist/channel-rust-stable.toml
+        expect: [200]
+      - type: command
+        command: ["cargo", "search", "serde", "--limit", "1"]
+        timeout: 20
+        required: false
+
+  maven:
+    display_name: Maven Central
+    aliases: [maven, mvn, gradle]
+    known_domains:
+      - repo.maven.apache.org
+      - repo1.maven.org
+      - plugins.gradle.org
+    known_processes: [mvn, gradle]
+    probes:
+      - type: http
+        url: https://repo.maven.apache.org/maven2/
+        expect: [200]
+
+  goproxy:
+    display_name: Go Module Proxy
+    aliases: [goproxy, go, golang]
+    known_domains:
+      - proxy.golang.org
+      - sum.golang.org
+      - go.dev
+      - golang.org
+    known_processes: [go]
+    probes:
+      - type: http
+        url: https://proxy.golang.org/github.com/pkg/errors/@latest
+        expect: [200]
+
+  nuget:
+    display_name: NuGet
+    aliases: [nuget, dotnet]
+    known_domains:
+      - nuget.org
+      - api.nuget.org
+      - globalcdn.nuget.org
+    known_processes: [dotnet, nuget]
+    probes:
+      - type: http
+        url: https://api.nuget.org/v3/index.json
+        expect: [200]
+
+  rubygems:
+    display_name: RubyGems
+    aliases: [rubygems, gem, bundler, ruby]
+    known_domains:
+      - rubygems.org
+      - index.rubygems.org
+    known_processes: [gem, bundle, bundler]
+    probes:
+      - type: http
+        url: https://rubygems.org/api/v1/gems/rake.json
+        expect: [200]
+
+  homebrew:
+    display_name: Homebrew
+    aliases: [homebrew, brew]
+    known_domains:
+      - formulae.brew.sh
+      - ghcr.io
+    known_processes: [brew]
+    probes:
+      - type: http
+        url: https://formulae.brew.sh/api/formula/wget.json
+        expect: [200]
+      - type: http
+        url: https://ghcr.io/v2/
+        expect: [401]

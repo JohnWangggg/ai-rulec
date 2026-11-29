@@ -209,7 +209,7 @@ ai-rulec status
 
 ## 已知缺口
 
-- **未在真机验证**：本文和 `scripts/install.ps1` 都是在 macOS 上写的，没有在 Windows 上整体跑过。脚本语法只做了括号/引号配平和 PS 7-only 语法的静态排查（本机没有 `pwsh`，无法用 `[Parser]::ParseFile`）：`??` / `?.` / `&&` / `||` / 三元表达式、`-AsHashtable`、`::new()` 一律没用，取而代之的是 `if` 与 `@()` 数组。
+- **未在 Windows 真机验证**：本文和 `scripts/install.ps1` 都是在 macOS 上写的，没有在 Windows 上整体跑过。已做的验证（2026-11-29）：真实 PowerShell 7.4（Docker `mcr.microsoft.com/powershell` + python3 镜像）中 `[System.Management.Automation.PSParser]::Tokenize` 解析零错误，且 `-DryRun` 完整跑通——参数绑定、`py`/`python` 探测、Python 版本检查、计划打印（venv/pip/拉源/build/apply/service/ui 八步）全部符合预期；`tests/test_install_windows_script.py` 另有 9 项静态回归（步骤编号顺序、参数表、禁用直接 schtasks、源列表与 `fetch_sources.sh` 防漂移等）。仍未验证的部分：Windows 专属路径（`Scripts\python.exe` venv 布局、`Get-Process FlClash`、计划任务注册、NTFS 权限/符号链接行为）只在真实 Windows 上才会走到。
 - **客户端路径是推断的**：`platforms.client_roots()` 的 Windows 条目没有逐个对照真实安装验证，以 `ai-rulec discover` 为准。
 - **SmartScreen 未签名**：安装器不签名，也不下载签名工具；首次运行需要自己解除锁定。
 - **任务不使用 `ONSTART`**：开机未登录时不跑，这是刻意的（无管理员权限，且拿不到用户配置）。

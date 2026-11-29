@@ -13,11 +13,11 @@
 
 > **它不是什么**：不是规则仓库（仓库本身不含第三方规则文件），不提供代理节点或订阅，也不托管 API Key 或账号。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
 
-当前为 **alpha** 版本：主力完整支持 **macOS + FlClash / mihomo**（写入、修缓存、后台防覆盖、本地控制台均已实机验证）；**sing-box / Hiddify**、**Surge** 与 **Tower** 支持同源规则导出和配置补丁；Linux / Windows 的安装与后台服务代码已就位，尚未真机验证。许可证为 **GPL-3.0-or-later**，第三方来源与分发注意事项见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
+当前为 **alpha** 版本：主力完整支持 **macOS + FlClash / mihomo**（写入、修缓存、后台防覆盖、本地控制台均已实机验证）；**sing-box / Hiddify**、**Surge** 与 **Tower** 支持同源规则导出和配置补丁；Linux 安装链路已在 systemd 容器内完整验证（含 unit 真实 enable/active），Windows 安装器已在真实 PowerShell 7.4 中验证语法与 dry-run 全流程，但两者都还没在真实桌面系统上跑过。许可证为 **GPL-3.0-or-later**，第三方来源与分发注意事项见 [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md)。
 
 ## 系统支持
 
-macOS 是参考实现，链路已在真机跑完整。Linux 与 Windows 的代码路径和后台服务管理器已就位，但**尚未在真机验证**：安装器先 `--dry-run` / `-DryRun`，再小步真实写入。逐项矩阵见 [docs/PLATFORMS.md](docs/PLATFORMS.md)。
+macOS 是参考实现，链路已在真机跑完整。Linux 的安装器、build/apply、systemd user 后台服务已在 systemd 容器内按真实用户路径验证（见 [docs/PLATFORMS.md](docs/PLATFORMS.md)「Linux 容器验证」）；Windows 安装器已在真实 PowerShell 中验证解析与 `-DryRun` 计划，但 Windows 专属路径（计划任务、NTFS 行为）仍需真机。首次安装先 `--dry-run` / `-DryRun` 看计划，再小步真实写入。
 
 | 平台 | 状态 | 后台服务 | 安装入口 |
 |---|---|---|---|
@@ -359,12 +359,13 @@ docs/
   RELEASE.md    # 发布清单
   THIRD_PARTY.md  # 来源与归属
   LICENSE-ASSESSMENT.md  # 许可证策略
+  AUDIT.md      # 内部审查与整改记录
   TRADEMARKS.md  # 商标声明
 ai_rulec/data/services.yaml   # 内置默认：11 个服务的 known_domains/processes
 ai_rulec/data/agents.yaml     # 内置默认：agent -> service/checks
 ai_rulec/data/sources.yaml    # 内置默认：7 个来源
 ai_rulec/data/packs.yaml      # 内置默认：pack 注册表
-ai_rulec/data/packs/dev.yaml  # 内置默认：dev pack 的 5 个服务
+ai_rulec/data/packs/dev.yaml  # 内置默认：dev pack 的 12 个服务
 config/services.yaml          # 本地覆盖（可选，优先于内置）
 config/agents.yaml            # 本地覆盖（可选）
 config/packs.yaml             # 本地覆盖（可选）
@@ -380,6 +381,7 @@ tests/test_core.py
 tests/test_platforms_core.py # 目录 / 原子写 / 链接退化 / 路径渲染
 tests/test_service.py        # 三平台服务定义与 CLI 动词
 tests/test_install_linux_script.py  # Linux 安装器的参数与顺序
+tests/test_install_windows_script.py # Windows 安装器静态检查与源列表防漂移
 tests/test_paths_ui.py       # 最近输出解析与本地控制台
 tests/test_health.py
 tests/test_health_retry.py
@@ -392,6 +394,10 @@ tests/test_client_discovery.py
 tests/test_defaults.py
 tests/test_catalog.py        # 别名锚定 / hint 冲突 / 归属
 tests/test_probe.py          # DoH 走代理 / 连接复用
+tests/test_packs.py          # service pack 注册表与构建
+tests/test_devprobe.py       # dev pack 探针
+tests/test_jsformat.py       # FlClash 覆写脚本输出
+tests/test_sources_filter.py # redistributable 来源过滤
 tests/test_check_secrets.py  # 敏感信息扫描器自身的回归
 ```
 

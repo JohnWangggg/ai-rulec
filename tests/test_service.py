@@ -56,6 +56,13 @@ class PlatformHarness(unittest.TestCase):
         # set it, laptops usually do not. Default to "off" so the warning path
         # is deterministic, and let tests flip it with their own patch.
         stack.enter_context(mock.patch.object(service, "_linger_enabled", lambda: False))
+        # Backend binaries are a host fact too: pretend every tool exists so
+        # install paths are deterministic; tests for missing tools re-patch.
+        stack.enter_context(
+            mock.patch.object(
+                platforms, "which_exe", lambda name: "/fake/bin/" + name
+            )
+        )
         # Anything that shells out goes through _run; record instead of exec.
         stack.enter_context(mock.patch.object(service, "_run", self.fake_run))
         # Belt and braces: the module must never reach subprocess.run directly.
@@ -350,6 +357,23 @@ class LinuxInstallTests(PlatformHarness):
         report = service.uninstall()
         self.assertTrue(report["ok"], report)
         self.assertFalse((self.config / "systemd" / "user" / "ai-rulec-watch.service").exists())
+
+    def test_missing_systemctl_fails_before_writing_the_unit(self) -> None:
+        # Containers and minimal images have no systemctl at all. The install
+        # must fail with an actionable message and must not leave a unit file
+        # behind that `status` would report as installed.
+        with mock.patch.object(platforms, "which_exe", lambda name: None):
+            report = service.install(meta=str(self.meta))
+        self.assertFalse(report["ok"])
+        self.assertIn("systemctl not found", report["message"])
+        self.assertIn("ai-rulec watch", report["message"])
+        self.assertFalse(
+            (self.config / "systemd" / "user" / "ai-rulec-watch.service").exists()
+        )
+        self.assertFalse(
+            [call for call in self.calls if call[0] == "systemctl"],
+            "no systemctl command should run when the binary is missing",
+        )
 
 
 class WindowsInstallTests(PlatformHarness):

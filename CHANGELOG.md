@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.20.0] - 2026-11-29
+
+dev pack 扩到 12 个开发者出口；Linux 安装链路在 systemd 容器内完整跑通；Windows 安装器在真实 PowerShell 中验证。
+
+### Added
+
+- **dev pack 新增 7 个服务**：`gitlab`、`crates`（含 rustup 的 static.rust-lang.org）、`maven`（含 plugins.gradle.org）、`goproxy`、`nuget`、`rubygems`、`homebrew`（含 ghcr.io bottle 分发）。每个服务带 http 探针（端点均经实测，gitlab/ghcr 以 401 为「能连上」的证据），gitlab/crates 另有 command 探针。dev pack 现共 12 个服务。
+- `tests/test_packs.py` 新增防回归：dev 服务 id 不与 ai pack 冲突、每服务至少一个探针、command 探针必带 timeout、域名跨服务无重复。
+- `tests/test_install_windows_script.py`：install.ps1 的静态回归——步骤编号顺序、参数表、禁止直接调 schtasks、`-DryRun` 退出点先于任何写入、pip 的 pypi.org 回退、`Get-Sources` 与 `fetch_sources.sh` 的源列表防漂移；有 pwsh 时加跑真实 PSParser 解析。
+
+### Fixed
+
+- **无 systemctl 的机器上 `service install` 不再留下半安装状态**：原先先写 unit 文件再调 systemctl，容器/最小化镜像里没有 systemctl 时 unit 已落盘，`status` 误报 installed。现在在写文件前预检，缺失即失败并提示替代方案（`ai-rulec watch` 或 tmux）。
+- **`status --latest` 同一条错误不再打印两次**：runtime config.yaml 缺失时 `runtime config.yaml not found` 只出现一次。
+
+### Verification
+
+- **Linux 容器验证**（`docs/PLATFORMS.md` 新增小节）：`python:3.12-slim` + systemd 特权容器内以普通用户跑 `install.sh` 完整默认流程——venv、pip editable、fetch_sources 实网下载、build `--formats all` + 真实 probe（287 域名）、apply 到模拟 profile（+12 组/+11 规则/+22 provider）、`service install` 后 `systemctl --user` 显示 **active/enabled**，watch 循环真实写日志；`service status`/`uninstall` 干净退出。无 systemd 容器验证优雅降级。wheel 非 editable 安装路径同步验证。
+- **Windows 安装器**：真实 PowerShell 7.4（Docker `mcr.microsoft.com/powershell`）中 PSParser 解析零错误，`-DryRun` 全流程跑通（参数绑定、Python 探测、版本检查、八步计划打印）。Windows 专属路径（计划任务、NTFS、`Scripts\python.exe` 布局）仍需真机。
+
+### Docs
+
+- `SERVICE-PACKS.md` 补「域名归属取舍」：ghcr.io 归 homebrew 的理由、`git` 进程跨 github/gitlab 的有意重叠、plugins.gradle.org 并入 maven。
+- README/PROJECT/RELEASE 同步验证状态与版本；README 目录树补 `AUDIT.md` 与全部测试文件；`docs/AUDIT.md` 的 D-7/R-7 收尾勾销。
+- `docs/LINUX.md` 排错新增 `systemctl not found` 与 `Failed to connect to bus` 两条。
+
 ## [0.19.0] - 2026-11-29
 
 把「AI 规则」扩展成可插拔的 Service Packs：同一套编译器可以编 AI 服务，也可以编开发者出口。

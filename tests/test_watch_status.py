@@ -36,6 +36,26 @@ def stamp(offset: float) -> str:
     return time.strftime(NOW_FMT, time.localtime(time.time() + offset))
 
 
+class StatusReportTests(unittest.TestCase):
+    def test_missing_runtime_config_is_reported_once(self) -> None:
+        # inspect_provider_cache and profile_status both know the runtime
+        # config is missing; the user must see the error a single time.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "profiles" / "demo.yaml"
+            profile.parent.mkdir(parents=True)
+            profile.write_text(
+                yaml.safe_dump(
+                    {"proxies": [], "proxy-groups": [], "rules": []},
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            report = profile_status(str(profile))
+            occurrences = report["errors"].count("runtime config.yaml not found")
+            self.assertEqual(occurrences, 1, report["errors"])
+
+
 class WatchLivenessTests(unittest.TestCase):
     def test_skipped_cycle_stamps_last_seen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

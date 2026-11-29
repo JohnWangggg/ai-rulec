@@ -2,7 +2,7 @@
 
 Linux 走和 macOS 相同的顺序：建 venv → 装依赖 → 检查 mihomo → 拉来源 → 编译 → 应用 → 注册后台服务 → 打开控制台。差别只在服务管理器（systemd user unit）和目录约定（XDG）。
 
-> 当前状态：**已实现，未在真机验证**。先在副本上用 `--dry-run` 看一遍将执行的命令，再小步真实写入。逐项矩阵见 [PLATFORMS.md](PLATFORMS.md)。
+> 当前状态：**已在 Docker 容器（Debian slim + systemd 作 PID 1）里跑通完整链路**：`install.sh` 8 步全部真实执行成功（含真实 probe、apply 到模拟 FlClash profile、systemd user unit enable 后 active 运行、uninstall 干净移除）。尚未验证的是真实客户端（FlClash/mihomo 进程）端到端流量与 ssh 会话场景。逐项矩阵见 [PLATFORMS.md](PLATFORMS.md)。
 
 ## 支持范围
 
@@ -153,6 +153,12 @@ FlClash/mihomo 需要重启或重新加载 profile 后才会读到新配置；`w
 
 **`systemctl --user` 在 ssh 里不可用**
 见上面的「systemd 与 ssh 会话」：设置 `XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS`，或直接跑 `ai-rulec service status` / `ai-rulec watch --once` 做排查。
+
+**`service install` 报 `systemctl not found`**
+容器或最小化镜像（docker slim、WSL 旧版、部分 VPS 模板）根本没有 systemd。此时 `service install` 会在写任何文件之前失败并提示替代方案：直接在终端或 tmux 里跑 `ai-rulec watch --latest`，或换用 systemd 发行版。无 systemd 不等于不能用——除后台服务外的所有命令（build/apply/status/ui）都不依赖 systemd。
+
+**`service install` 报 `Failed to connect to bus`**
+systemd 存在但没有用户总线：常见于 ssh 会话（缺 `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS`，见上）或 systemd 未作为 PID 1 的容器。容器里要用 systemd 需 `--privileged` 并以 `/sbin/init` 为入口，再 `loginctl enable-linger <user>`。
 
 **文件被占用**
 Linux 上一般不会出现 Windows 那种强制文件锁；如果 `atomic_replace` 抛 `PermissionError`，检查目录属主与 SELinux/AppArmor 是否拦了写操作。

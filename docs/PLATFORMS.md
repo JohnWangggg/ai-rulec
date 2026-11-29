@@ -2,19 +2,19 @@
 
 ai-rulec 的跨平台层集中在 `ai_rulec/platforms.py`：目录约定、客户端配置候选路径、原子替换（含 Windows 文件锁重试）、链接/复制、可执行文件查找、Python 解释器定位，全部由这一处决定，其余模块保持路径无关。脚本只负责检查前置条件并调用 `ai-rulec service`，不自己拼平台细节。
 
-**结论先写：macOS 是参考实现，已实机验证；Linux 与 Windows 的代码路径和后台服务管理器已就位，但尚未在真机验证。** 下表中 macOS 列是可复现的事实，Linux / Windows 列标「未在真机验证」的地方表示代码存在、配置可生成，但没有在真实机器上跑过完整链路。
+**结论先写：macOS 是参考实现，已实机验证；Linux 已在 Docker 容器（Debian slim，systemd 作 PID 1）里跑通完整安装链路（详见下文「Linux 容器验证」），Windows 的代码路径和后台服务管理器已就位但尚未在真机验证。** 下表中 macOS 列是可复现的事实，标「未在真机验证」的地方表示代码存在、配置可生成，但没有在真实机器上跑过完整链路。
 
 ## 支持矩阵
 
 | 能力 | macOS | Linux | Windows |
 |---|---|---|---|
-| 构建与产物（`build`，mihomo / sing-box / Surge / Tower / FlClash） | ✓ 已实机验证 | 已实现，未在真机验证 | 已实现，未在真机验证 |
-| 探测与健康检查（`probe`、`health`、`status --health`） | ✓ 已实机验证 | 已实现，未在真机验证 | 已实现，未在真机验证 |
-| `apply` 到 FlClash / mihomo | ✓ 已实机验证（FlClash + 真实流量） | 未在真机验证 | 未在真机验证 |
+| 构建与产物（`build`，mihomo / sing-box / Surge / Tower / FlClash） | ✓ 已实机验证 | ✓ 容器验证（`--formats all`，含真实 probe） | 已实现，未在真机验证 |
+| 探测与健康检查（`probe`、`health`、`status --health`） | ✓ 已实机验证 | ✓ 容器验证（probe 287 域名；`health --list`、`status --latest` 冒烟通过） | 已实现，未在真机验证 |
+| `apply` 到 FlClash / mihomo | ✓ 已实机验证（FlClash + 真实流量） | ✓ 容器验证（写入模拟 FlClash profile、备份、AI-Rules 复制均正确）；真实客户端流量未验证 | 未在真机验证 |
 | sing-box / Hiddify 补丁（`singbox`、`singbox-watch`） | 已支持；Hiddify 实机写入未启用（副本端到端已验证） | 未在真机验证 | 未在真机验证 |
-| 后台服务（`service` 子命令） | ✓ launchd LaunchAgent | systemd user unit，未在真机验证 | Task Scheduler，未在真机验证 |
-| 一键安装器 | ✓ `install.command`（双击）—— 它串起的各步骤均已在本机跑通，脚本本身未整段复跑 | `scripts/install.sh`，未在真机验证 | `scripts/install.ps1`，未在真机验证 |
-| 本地 Web 控制台（`ui`） | ✓ 已实机验证 | 已实现，未在真机验证 | 已实现，未在真机验证 |
+| 后台服务（`service` 子命令） | ✓ launchd LaunchAgent | ✓ 容器验证：systemd user unit enable 后 active 运行、watch 循环写日志、uninstall 干净移除；无 systemd 时优雅降级 | Task Scheduler，未在真机验证 |
+| 一键安装器 | ✓ `install.command`（双击）—— 它串起的各步骤均已在本机跑通，脚本本身未整段复跑 | ✓ `scripts/install.sh` 容器内 8 步完整跑通（含 `--dry-run`、venv、fetch、build、apply、service install） | `scripts/install.ps1`，未在真机验证 |
+| 本地 Web 控制台（`ui`） | ✓ 已实机验证 | ✓ 容器冒烟验证（服务启动、无 token 返回 403） | 已实现，未在真机验证 |
 | Surge（`surge` 子命令） | 已支持，profile 副本验证通过 | 不适用（无 `surge-cli`） | 不适用（无 `surge-cli`） |
 | Tower（`build --formats tower`） | 已用 Tower 自己的 YAML 读取器验证产物 | 产物平台无关 | 产物平台无关 |
 | FlClash 覆写脚本（`build --formats flclash`） | `node --check` 通过，只改 `proxy-groups`/`rules` | 产物平台无关 | 产物平台无关 |
@@ -22,6 +22,18 @@ ai-rulec 的跨平台层集中在 `ai_rulec/platforms.py`：目录约定、客�
 图例：✓ = 在本仓库的发布记录里有可复现的实机结果；「未在真机验证」= 代码路径已就绪、单元测试覆盖，但没有真实硬件/真实客户端的端到端证据；「不适用」= 目标程序在该系统上不存在。
 
 单独成文的分平台说明见 [LINUX.md](LINUX.md) 与 [WINDOWS.md](WINDOWS.md)。
+
+## Linux 容器验证（2026-11，Docker）
+
+环境：`python:3.12-slim`（Debian）容器，仓库以副本挂载；一个容器跑 `--privileged` + `/sbin/init`（systemd 作 PID 1，`loginctl enable-linger` 开启），另一个是无 systemd 的默认 slim 镜像用于降级路径。已验证：
+
+- `install.sh --dry-run`：8 步计划完整、不写任何文件；`--project`、`--python` 参数解析正确，错误路径退出码 1 且报错可读。
+- `install.sh` 完整真实执行（普通用户，非 root）：venv 创建、pip 装包（含 `-e` 可编辑安装）、`fetch_sources.sh`、build（`--formats all` + 真实 probe，287 域名）、apply 到模拟 FlClash profile（分组/规则/provider 合并、备份、AI-Rules 复制全部正确）、`service install` 写出 unit 并 `enable --now` 成功——`systemctl --user is-active/is-enabled` 均为 active/enabled，watch 循环真实运行并写 JSON 日志，`service status` 正确显示日志尾部，`service uninstall` 停用并删除 unit 干净退出。
+- 降级路径：无 systemctl 的 slim 镜像里 `service install` 在写文件之前失败，报错指出替代方案（`ai-rulec watch` 或 tmux），不留半安装状态；`service status`/`uninstall`/`describe` 均给出可操作信息而不是堆栈。
+- wheel 安装路径（非可编辑 `pip install`）：控制台脚本、build（配合 `SOURCE_ROOT`）、`health --list`、`service describe` 均正常；包内数据文件随 wheel 分发。
+- `health --list`、`status --latest`、`discover`、`watch --once`、`verify`、`ui`（无 token 403）冒烟通过。
+
+未验证：真实 FlClash/mihomo 客户端进程端到端流量（容器里没有客户端）、`mihomo -t` 校验（未装 mihomo）、ssh 会话的总线变量问题、注销后 linger 的长期行为。
 
 ## 各层的实现位置
 
@@ -89,7 +101,7 @@ ai-rulec service uninstall   # 停止并移除，不动 profile 和产物
 
 ## 已知缺口
 
-- **Linux / Windows 未在真机验证**：配置生成、单元测试和纯 Python 逻辑有覆盖，但没有真实客户端（FlClash / Hiddify）与真实流量的端到端结果。请先 `--dry-run`，再小步真实写入。
+- **Linux 缺真实客户端端到端证据、Windows 未在真机验证**：Linux 的安装链路与 systemd 服务已在容器内验证（见上），但容器里没有真实 FlClash/mihomo 客户端，apply 只写到模拟 profile；Windows 仍只有配置生成、单元测试和纯 Python 逻辑覆盖。首次安装请先 `--dry-run`，再小步真实写入。
 - **客户端候选路径是猜测**：`client_roots()` 给的是常见安装位置，客户端的实际数据目录随版本和打包方式变化；以 `ai-rulec discover` 的输出为准，必要时用 `--root` 显式指定。
 - **Surge 只在 macOS 有意义**：`surge` 子命令依赖本机 `surge-cli`，命令本身不检查 `os_family()`，只按 `surge.find_surge_cli()` 查找 —— Apple 的 App 内置路径仅在 macOS 上探测，其他平台只认 `PATH` 上的 `surge-cli`；找不到就报错退出，不会硬写。
 - **Windows 文件占用**：FlClash 正在运行时可能持有 profile；`atomic_replace` 会重试，仍失败时会提示关闭客户端再重试，不会写半成品。

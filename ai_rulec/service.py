@@ -518,6 +518,17 @@ def _install_systemd(report: dict[str, Any], plan: dict[str, Any], dry_run: bool
         report["message"] = f"dry run: would write {unit} and enable {LINUX_UNIT}"
         return
 
+    if platforms.which_exe("systemctl") is None:
+        # Writing the unit without systemctl leaves a half-installed service
+        # that `status` would report as installed; fail before touching disk.
+        _fail(
+            report,
+            "systemctl not found: this machine does not use systemd "
+            "(container or minimal image?). Run `ai-rulec watch` in a terminal "
+            "or tmux instead, or install on a systemd-based distro",
+        )
+        return
+
     try:
         out_log.parent.mkdir(parents=True, exist_ok=True)
         _write_atomic(

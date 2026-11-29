@@ -110,7 +110,9 @@ def profile_status(
         )
     if cache.get("error"):
         errors.append(str(cache["error"]))
-    if config is None:
+    if config is None and "runtime config.yaml not found" not in errors:
+        # inspect_provider_cache already reports the same text when the
+        # runtime config is missing; do not list it twice.
         errors.append("runtime config.yaml not found")
 
     health: dict[str, Any] | None = None

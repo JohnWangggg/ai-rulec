@@ -2,7 +2,7 @@
 
 **Service Pack 是 ai-rulec 的输入单元，而不是一份“AI 专属规则表”。**
 
-ai-rulec 的定位是编译器与生命周期层：把服务目录编译成多客户端规则、探针证据和可回滚产物。AI 只是第一个被编译的服务集合；开发者出口（GitHub、npm、PyPI、Docker、Hugging Face）是第二个。两者共用同一套目录、探针、门禁、缓存与 watch 逻辑，区别只在**编译哪些服务**和**代理组前缀**。
+ai-rulec 的定位是编译器与生命周期层：把服务目录编译成多客户端规则、探针证据和可回滚产物。AI 只是第一个被编译的服务集合；开发者出口（GitHub、GitLab、npm、PyPI、Docker、Hugging Face、crates.io、Maven Central、Go Module Proxy、NuGet、RubyGems、Homebrew）是第二个。两者共用同一套目录、探针、门禁、缓存与 watch 逻辑，区别只在**编译哪些服务**和**代理组前缀**。
 
 ## 模型分层
 
@@ -100,10 +100,25 @@ ai-rulec build --pack ai,dev   # 两个 pack 合并编译
 | 服务 id | 显示名 | 主要域名 | 探针 |
 |---|---|---|---|
 | `github` | GitHub | `github.com`、`api.github.com`、`raw.githubusercontent.com` | `http`（`https://api.github.com/`，期望 200）+ `command`（`git ls-remote`） |
+| `gitlab` | GitLab | `gitlab.com` | `http`（`/api/v4/version`，期望 **401**：匿名可达即正确）+ `command`（`git ls-remote`，可选） |
 | `npm` | npm | `registry.npmjs.org`、`nodejs.org`、`registry.yarnpkg.com` | `http`（registry ping，期望 200） |
 | `pypi` | PyPI | `pypi.org`、`files.pythonhosted.org` | `http`（`/pypi/pip/json`，期望 200） |
 | `docker` | Docker Hub | `registry-1.docker.io`、`auth.docker.io`、`hub.docker.com` | `http`（`/v2/`，期望 **401**：匿名可达即正确） |
 | `huggingface` | Hugging Face | `huggingface.co`、`cdn-lfs.huggingface.co`、`hf.co` | `http`（`/api/models?limit=1`，期望 200） |
+| `crates` | crates.io / Rust | `crates.io`、`static.crates.io`、`index.crates.io`、`static.rust-lang.org` | `http`（sparse index `config.json`，期望 200）+ `http`（rustup channel manifest）+ `command`（`cargo search`，可选） |
+| `maven` | Maven Central | `repo.maven.apache.org`、`repo1.maven.org`、`plugins.gradle.org` | `http`（`/maven2/` 目录页，期望 200） |
+| `goproxy` | Go Module Proxy | `proxy.golang.org`、`sum.golang.org`、`go.dev`、`golang.org` | `http`（`proxy.golang.org/.../@latest`，期望 200） |
+| `nuget` | NuGet | `nuget.org`、`api.nuget.org`、`globalcdn.nuget.org` | `http`（`/v3/index.json`，期望 200） |
+| `rubygems` | RubyGems | `rubygems.org`、`index.rubygems.org` | `http`（`/api/v1/gems/rake.json`，期望 200） |
+| `homebrew` | Homebrew | `formulae.brew.sh`、`ghcr.io` | `http`（formula JSON API，期望 200）+ `http`（`ghcr.io/v2/`，期望 **401**） |
+
+### 域名归属取舍
+
+- **`ghcr.io` 归 `homebrew`，不归 `github`**：ghcr.io 是 GitHub Container Registry，但 brew 的 bottle 全部经 ghcr.io 分发，是开发机上最高频的 ghcr 流量来源；而 `github` 服务的定位是 git/网页/API 出口。把 `ghcr.io` 放进任一方都会造成“另一半”流量漏出，选择 homebrew 是因为 docker 用户拉取 ghcr 镜像时通常已有自己的 registry 出口策略。域名只能归属一个服务（重复会生成重复规则），这是刻意的单选。
+- **`git` 进程同时出现在 `github` 与 `gitlab`**：进程规则无法按目的地区分，`git` 操作无论连哪个托管方都走同一出口语义，重复是有意的；`PROCESS-NAME,git` 在合并编译时会出现在两个 provider 中，客户端匹配结果一致（都走 DEV 父组之下的出口），不构成冲突。
+- **`plugins.gradle.org` 归 `maven`**：它是 Gradle Plugin Portal 而非 Maven Central，但 Gradle 构建对两者的依赖解析是同一个出口语义，进程名单里又有 `gradle`，因此并入 `maven` 服务而不是单建服务。
+- **mirrors 不在范围**：`crates`/`maven`/`homebrew` 等均未纳入各地区镜像（如 tuna、aliyun），镜像由用户本地环境选择，不属于“主流工具链官方出口”。
+- `golang.org` 同时是 Go 官网与 `golang.org/x/...` 模块的 meta-import 主机，归入 `goproxy`；`go.dev` 是官方下载与文档域。
 
 探针是“这个出口能不能到”的证据，不是规则：规则文本仍来自 `known_domains` / `known_processes`，探针只用于服务级可达性检查。
 
