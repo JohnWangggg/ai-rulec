@@ -71,7 +71,7 @@ cd /tmp && /tmp/venv/bin/ai-rulec health --list
 
 ## 7. 发布动作（未执行，需人工确认）
 
-- [ ] `git tag v0.19.0` 推送到远端（`v0.16.0` / `v0.16.1` / `v0.17.1` / `v0.17.2` / `v0.18.0` / `v0.18.1` 已存在）
+- [x] `git tag v0.19.0` 推送到远端（`v0.16.0` / `v0.16.1` / `v0.17.1` / `v0.17.2` / `v0.18.0` / `v0.18.1` 已存在）
 - [ ] GitHub Releases 附 wheel 与源码包
 - [ ] PyPI 上传（`twine upload`）—— 发布前再跑一次第 3、4 节
 - [ ] 仓库开启 Private vulnerability reporting
