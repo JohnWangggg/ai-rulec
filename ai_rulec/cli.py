@@ -84,12 +84,23 @@ def _probe_proxy(value: str) -> str | None:
 
 
 def _build(args: argparse.Namespace) -> int:
-    services_path = defaults.resolve("services", args.services)
     sources_path = defaults.resolve("sources", args.sources)
-    services = _load_yaml(services_path).get("services", {})
+    if args.services:
+        services_path = defaults.resolve("services", args.services)
+        services = _load_yaml(services_path).get("services", {})
+        packs: dict[str, Any] = {"ai": {"prefix": "AI", "display_name": "AI"}}
+        if not services:
+            raise SystemExit(f"{services_path}: no services")
+    else:
+        from .packs import PackError, load_packs
+
+        registry = defaults.resolve("packs", args.packs)
+        names = None if args.pack == "all" else [p for p in args.pack.split(",")]
+        try:
+            services, packs = load_packs(names, registry_path=registry)
+        except PackError as exc:
+            raise SystemExit(f"build: {exc}") from exc
     sources = _load_yaml(sources_path)
-    if not services:
-        raise SystemExit(f"{services_path}: no services")
     excluded_sources: list[str] = []
     if args.redistributable_only:
         from .sources import filter_redistributable
@@ -100,7 +111,7 @@ def _build(args: argparse.Namespace) -> int:
             raise SystemExit(f"build: {exc}") from exc
 
     formats = tuple(
-        ("mihomo", "sing-box", "surge", "tower")
+        ("mihomo", "sing-box", "surge", "tower", "flclash")
         if "all" in args.formats
         else args.formats
     )
@@ -156,12 +167,23 @@ def _build(args: argparse.Namespace) -> int:
         probe_gate=args.probe_gate,
         asn_mode=args.asn_mode,
         formats=formats,
+        packs=packs,
     )
 
     report: dict[str, Any] = {
         "ok": True,
         "strict": not args.raw,
         "formats": list(formats),
+        "packs": {
+            pack_id: {
+                "prefix": entry.get("prefix"),
+                "display_name": entry.get("display_name"),
+                "services": sum(
+                    1 for s in services.values() if s.get("pack") == pack_id
+                ),
+            }
+            for pack_id, entry in packs.items()
+        },
         "redistributable_only": bool(args.redistributable_only),
         "excluded_sources": excluded_sources,
         "summary": coverage["summary"],
@@ -182,6 +204,8 @@ def _build(args: argparse.Namespace) -> int:
         report["outputs"]["surge"] = os.path.join(args.out, "surge")
     if "tower" in formats:
         report["outputs"]["tower"] = os.path.join(args.out, "tower")
+    if "flclash" in formats:
+        report["outputs"]["flclash"] = os.path.join(args.out, "flclash")
     if os.path.exists(probe_path):
         report["outputs"]["probes"] = probe_path
     if not args.skip_verify:
@@ -370,18 +394,50 @@ def _apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def _built_services(outdir: str) -> list[str]:
+    """Service ids from the last build, so pack output patches every service."""
+    coverage_path = os.path.join(outdir, "coverage.json")
+    try:
+        with open(coverage_path, encoding="utf-8") as fh:
+            return sorted(json.load(fh).get("services", {}))
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _pack_groups(outdir: str) -> dict[str, str]:
+    """service -> <PREFIX>-<service> for the packs recorded by the last build."""
+    from .packs import PackError, load_packs
+
+    names: list[str] | None = None
+    try:
+        with open(os.path.join(outdir, "lock.json"), encoding="utf-8") as fh:
+            names = sorted(json.load(fh).get("packs") or {}) or None
+    except (OSError, json.JSONDecodeError):
+        names = None
+    try:
+        services, packs = load_packs(names, registry_path=defaults.resolve("packs"))
+    except PackError:
+        return {}
+    return {
+        service: f"{packs[item['pack']]['prefix']}-{service}"
+        for service, item in services.items()
+    }
+
+
 def _surge(args: argparse.Namespace) -> int:
     from .surge import apply_surge
 
     args.out = str(paths.resolve_out(args.out))
-    services = list(
-        _load_yaml(defaults.resolve("services", args.services_file)).get("services", {})
-    )
-    if not services:
-        coverage_path = os.path.join(args.out, "coverage.json")
-        if os.path.exists(coverage_path):
-            with open(coverage_path, encoding="utf-8") as fh:
-                services = sorted(json.load(fh).get("services", {}))
+    if args.services_file:
+        services = list(
+            _load_yaml(defaults.resolve("services", args.services_file)).get(
+                "services", {}
+            )
+        )
+    else:
+        services = _built_services(args.out) or list(
+            _load_yaml(defaults.resolve("services")).get("services", {})
+        )
     if not services:
         raise SystemExit("surge: no services (pass --services-file or build first)")
 
@@ -406,6 +462,7 @@ def _surge(args: argparse.Namespace) -> int:
             rules_position="before-final" if args.rules_last else "top",
             dry_run=args.dry_run,
             backup=not args.no_backup,
+            groups=_pack_groups(args.out),
         )
     except (ValueError, OSError) as exc:
         raise SystemExit(f"surge: {exc}") from exc
@@ -434,14 +491,16 @@ def _singbox(args: argparse.Namespace) -> int:
     from .singbox import apply_singbox, discover_configs
 
     args.out = str(paths.resolve_out(args.out))
-    services = list(
-        _load_yaml(defaults.resolve("services", args.services_file)).get("services", {})
-    )
-    if not services:
-        coverage_path = os.path.join(args.out, "coverage.json")
-        if os.path.exists(coverage_path):
-            with open(coverage_path, encoding="utf-8") as fh:
-                services = sorted(json.load(fh).get("services", {}))
+    if args.services_file:
+        services = list(
+            _load_yaml(defaults.resolve("services", args.services_file)).get(
+                "services", {}
+            )
+        )
+    else:
+        services = _built_services(args.out) or list(
+            _load_yaml(defaults.resolve("services")).get("services", {})
+        )
     if not services:
         raise SystemExit("singbox: no services (pass --services-file or build first)")
 
@@ -467,6 +526,7 @@ def _singbox(args: argparse.Namespace) -> int:
             absolute_paths=args.absolute_paths,
             dry_run=args.dry_run,
             backup=not args.no_backup,
+            groups=_pack_groups(args.out),
         )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         raise SystemExit(f"singbox: {exc}") from exc
@@ -496,14 +556,16 @@ def _singbox_watch(args: argparse.Namespace) -> int:
     from .singbox_watch import watch as watch_singbox
 
     args.out = str(paths.resolve_out(args.out))
-    services = list(
-        _load_yaml(defaults.resolve("services", args.services_file)).get("services", {})
-    )
-    if not services:
-        coverage_path = os.path.join(args.out, "coverage.json")
-        if os.path.exists(coverage_path):
-            with open(coverage_path, encoding="utf-8") as fh:
-                services = sorted(json.load(fh).get("services", {}))
+    if args.services_file:
+        services = list(
+            _load_yaml(defaults.resolve("services", args.services_file)).get(
+                "services", {}
+            )
+        )
+    else:
+        services = _built_services(args.out) or list(
+            _load_yaml(defaults.resolve("services")).get("services", {})
+        )
     if not services:
         raise SystemExit("singbox-watch: no services (pass --services-file or build first)")
 
@@ -525,6 +587,7 @@ def _singbox_watch(args: argparse.Namespace) -> int:
         force=args.force,
         state_path=args.state,
         json_output=args.json,
+        groups=_pack_groups(args.out),
     )
 
 
@@ -717,6 +780,49 @@ def _watch(args: argparse.Namespace) -> int:
         for error in result.get("errors") or []:
             print(f"error:   {error}")
     return 0 if result.get("ok") else 1
+
+
+def _devprobe(args: argparse.Namespace) -> int:
+    from .devprobe import probe_all
+    from .packs import PackError, load_packs
+
+    registry = defaults.resolve("packs", args.packs)
+    names = None if args.pack == "all" else [p for p in args.pack.split(",")]
+    try:
+        services, packs = load_packs(names, registry_path=registry)
+    except PackError as exc:
+        raise SystemExit(f"devprobe: {exc}") from exc
+    report = probe_all(
+        services,
+        args.service or None,
+        proxy_url=_probe_proxy(args.proxy),
+        timeout=args.timeout,
+        workers=args.workers,
+    )
+    report["packs"] = {
+        pack_id: entry.get("display_name") for pack_id, entry in packs.items()
+    }
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
+    print(f"proxy:  {report['proxy'] or 'direct'}")
+    print(f"{'SERVICE':<16} {'STATUS':<9} {'CHECKS':<7} REASON")
+    for name, item in report["services"].items():
+        checks_list = item.get("checks") or []
+        ok_count = sum(1 for check in checks_list if check.get("ok"))
+        reason = ", ".join(item.get("required_failed") or [])
+        if not reason:
+            reason = ", ".join(item.get("optional_failed") or [])
+        print(
+            f"{name:<16} {item['status']:<9} "
+            f"{ok_count}/{len(checks_list):<5} {reason or '-'}"
+        )
+    summary = report["summary"]
+    print(
+        f"\nsummary: {summary['ok']} ok, {summary['degraded']} degraded, "
+        f"{summary['down']} down, {summary['skipped']} skipped"
+    )
+    return 0 if report["ok"] else 1
 
 
 def _status(args: argparse.Namespace) -> int:
@@ -1023,7 +1129,17 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     build = sub.add_parser("build", help="parse sources, build catalog, emit configs")
-    build.add_argument("--services", default=None, help="services catalog (default: bundled)")
+    build.add_argument(
+        "--pack",
+        default="ai",
+        help="service pack(s): ai, dev, ai,dev, or all (default: ai)",
+    )
+    build.add_argument(
+        "--packs",
+        default=None,
+        help="pack registry (default: config/packs.yaml, then the bundled copy)",
+    )
+    build.add_argument("--services", default=None, help="explicit services catalog (overrides --pack)")
     build.add_argument("--sources", default=None, help="source list (default: bundled)")
     build.add_argument("--out", default=None, help="build directory (default: ./out)")
     build.add_argument("--max-age-days", type=int, default=90)
@@ -1070,7 +1186,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument(
         "--formats",
         nargs="+",
-        choices=("mihomo", "sing-box", "surge", "tower", "all"),
+        choices=("mihomo", "sing-box", "surge", "tower", "flclash", "all"),
         default=["mihomo"],
         help="client formats to emit (default: mihomo; 'all' = every format)",
     )
@@ -1381,6 +1497,24 @@ def main(argv: list[str] | None = None) -> int:
     health.add_argument("--list", action="store_true", help="list configured agents")
     health.add_argument("--json", action="store_true")
     health.set_defaults(func=_health)
+
+    devprobe = sub.add_parser(
+        "devprobe", help="probe service endpoints declared by a service pack"
+    )
+    devprobe.add_argument("--pack", default="dev", help="pack to probe (default: dev)")
+    devprobe.add_argument("--packs", default=None, help="pack registry")
+    devprobe.add_argument(
+        "--service", action="append", default=[], help="only probe this service"
+    )
+    devprobe.add_argument(
+        "--proxy",
+        default="auto",
+        help="auto (local client), direct, or an explicit proxy URL",
+    )
+    devprobe.add_argument("--timeout", type=float, default=6.0)
+    devprobe.add_argument("--workers", type=int, default=6)
+    devprobe.add_argument("--json", action="store_true")
+    devprobe.set_defaults(func=_devprobe)
 
     verify = sub.add_parser("verify", help="validate emitted configs and providers")
     verify.add_argument("--out", default=None, help="build directory (default: ./out or the last build)")

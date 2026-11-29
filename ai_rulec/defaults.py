@@ -13,6 +13,7 @@ DATA_DIR = Path(__file__).with_name("data")
 #: name -> (bundled file, local override path consulted first)
 DEFAULTS: dict[str, tuple[str, str]] = {
     "services": ("services.yaml", "config/services.yaml"),
+    "packs": ("packs.yaml", "config/packs.yaml"),
     "agents": ("agents.yaml", "config/agents.yaml"),
     "sources": ("sources.yaml", "sources.yaml"),
 }

@@ -47,18 +47,20 @@ def infer_singbox_target(config: dict[str, Any]) -> str | None:
     return str(selectors[0].get("tag")) if selectors else None
 
 
-def _is_ai_outbound(item: dict[str, Any]) -> bool:
-    tag = str(item.get("tag", ""))
-    return tag == "AI" or tag.startswith("AI-")
+def _is_generated_tag(tag: str, prefixes: set[str]) -> bool:
+    return tag in prefixes or any(tag.startswith(f"{prefix}-") for prefix in prefixes)
+
+
+def _is_ai_outbound(item: dict[str, Any], prefixes: set[str]) -> bool:
+    return _is_generated_tag(str(item.get("tag", "")), prefixes)
 
 
 def _is_ai_rule_set(item: dict[str, Any]) -> bool:
     return str(item.get("tag", "")).startswith("ai-")
 
 
-def _is_ai_route_rule(rule: dict[str, Any]) -> bool:
-    outbound = str(rule.get("outbound", ""))
-    if outbound == "AI" or outbound.startswith("AI-"):
+def _is_ai_route_rule(rule: dict[str, Any], prefixes: set[str]) -> bool:
+    if _is_generated_tag(str(rule.get("outbound", "")), prefixes):
         return True
     return any(str(tag).startswith("ai-") for tag in rule.get("rule_set") or [])
 
@@ -72,8 +74,14 @@ def patch_config(
     rules_dir: str = "AI-Rules",
     absolute_paths: bool = False,
     path_base: str | None = None,
+    groups: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    from .formats import _group_map, _parent_map
+
     mapping = mapping or {}
+    group_map = _group_map(services, groups)
+    parents = _parent_map(group_map)
+    prefixes = set(parents)
     patched = copy.deepcopy(config)
 
     outbounds = [item for item in patched.get("outbounds") or [] if isinstance(item, dict)]
@@ -84,7 +92,7 @@ def patch_config(
     if chosen not in known_tags:
         raise ValueError(f"target outbound not found: {chosen}")
 
-    kept = [item for item in outbounds if not _is_ai_outbound(item)]
+    kept = [item for item in outbounds if not _is_ai_outbound(item, prefixes)]
     removed_outbounds = len(outbounds) - len(kept)
 
     new_outbounds: list[dict[str, Any]] = []
@@ -95,19 +103,20 @@ def patch_config(
         new_outbounds.append(
             {
                 "type": "selector",
-                "tag": f"AI-{service}",
+                "tag": group_map[service],
                 "outbounds": [member],
                 "default": member,
             }
         )
-    new_outbounds.append(
-        {
-            "type": "selector",
-            "tag": "AI",
-            "outbounds": [f"AI-{service}" for service in services] + [chosen],
-            "default": f"AI-{services[0]}" if services else chosen,
-        }
-    )
+    for prefix, children in parents.items():
+        new_outbounds.append(
+            {
+                "type": "selector",
+                "tag": prefix,
+                "outbounds": children + [chosen],
+                "default": children[0] if children else chosen,
+            }
+        )
 
     route = patched.setdefault("route", {})
     rule_sets = [item for item in route.get("rule_set") or [] if isinstance(item, dict)]
@@ -132,17 +141,21 @@ def patch_config(
         )
 
     rules = [rule for rule in route.get("rules") or [] if isinstance(rule, dict)]
-    kept_rules = [rule for rule in rules if not _is_ai_route_rule(rule)]
+    kept_rules = [rule for rule in rules if not _is_ai_route_rule(rule, prefixes)]
     removed_rules = len(rules) - len(kept_rules)
     new_rules = [
-        {"rule_set": [f"ai-{service}"], "outbound": f"AI-{service}"}
+        {"rule_set": [f"ai-{service}"], "outbound": group_map[service]}
         for service in services
     ]
 
     patched["outbounds"] = kept + new_outbounds
     route["rule_set"] = kept_rule_sets
     route["rules"] = new_rules + kept_rules
-    route.setdefault("final", chosen)
+    current_final = str(route.get("final") or "")
+    if not current_final or _is_generated_tag(current_final, prefixes):
+        route["final"] = chosen
+    else:
+        route.setdefault("final", chosen)
 
     report = {
         "target": chosen,
@@ -278,6 +291,7 @@ def apply_singbox(
     absolute_paths: bool = False,
     dry_run: bool = False,
     backup: bool = True,
+    groups: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     config_path = os.path.abspath(config_path)
     if not os.path.exists(config_path):
@@ -301,6 +315,7 @@ def apply_singbox(
         rules_dir=rules_dir,
         absolute_paths=absolute_paths or validate_against_lists,
         path_base=lists_dir if validate_against_lists else None,
+        groups=groups,
     )
     result: dict[str, Any] = {"ok": True, "dry_run": dry_run, **report}
     result["config"] = config_path

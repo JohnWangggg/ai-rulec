@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from .jsformat import flclash_override
 from .formats import (
     dump_singbox,
     singbox_document,
@@ -20,7 +21,7 @@ from .formats import (
 )
 from .normalize import BROAD_ASNS
 
-FORMATS = ("mihomo", "sing-box", "surge", "tower")
+FORMATS = ("mihomo", "sing-box", "surge", "tower", "flclash")
 
 
 def _sha256(path: str) -> str:
@@ -150,6 +151,7 @@ def emit_all(
     probe_gate: str = "both",
     asn_mode: str = "keep",
     formats: tuple[str, ...] = ("mihomo",),
+    packs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if asn_mode not in ("keep", "drop"):
         raise ValueError("asn_mode must be 'keep' or 'drop'")
@@ -161,11 +163,13 @@ def emit_all(
     singbox_dir = os.path.join(outdir, "singbox", "AI-Rules")
     surge_dir = os.path.join(outdir, "surge", "AI-Rules")
     tower_dir = os.path.join(outdir, "tower")
+    flclash_dir = os.path.join(outdir, "flclash")
     for target in (
         providers_dir if "mihomo" in formats else None,
         singbox_dir if "sing-box" in formats else None,
         surge_dir if "surge" in formats else None,
         tower_dir if "tower" in formats else None,
+        flclash_dir if "flclash" in formats else None,
     ):
         if target:
             os.makedirs(target, exist_ok=True)
@@ -177,7 +181,17 @@ def emit_all(
     service_names: list[str] = []
     tower_summaries: dict[str, dict[str, Any]] = {}
 
-    for service in sorted(services):
+    def _prefix(pack_id: str) -> str:
+        entry = (packs or {}).get(pack_id) or {}
+        return str(entry.get("prefix") or pack_id.upper())
+
+    def _pack_of(service: str) -> str:
+        return str((services.get(service) or {}).get("pack") or "ai")
+
+    group_names: dict[str, str] = {}
+    pack_children: dict[str, list[str]] = {}
+
+    for service in sorted(services, key=lambda item: (_pack_of(item), item)):
         summary = coverage["services"].get(service)
         if not summary:
             continue
@@ -194,6 +208,9 @@ def emit_all(
             else "# raw: includes shared/unknown/reject-set domains"
         )
         service_names.append(service)
+        pack_id = _pack_of(service)
+        group_names[service] = f"{_prefix(pack_id)}-{service}"
+        pack_children.setdefault(pack_id, []).append(group_names[service])
         tower_summaries[service] = summary
         if "mihomo" in formats:
             classical_path = os.path.join(providers_dir, f"{service}.yaml")
@@ -225,7 +242,7 @@ def emit_all(
                 "format": "yaml",
                 "path": f"./AI-Rules/{service}.domain.yaml",
             }
-            rule_lines.append(f"RULE-SET,{service},AI-{service}")
+            rule_lines.append(f"RULE-SET,{service},{group_names[service]}")
 
         if "sing-box" in formats:
             sb_path = os.path.join(singbox_dir, f"{service}.json")
@@ -256,7 +273,10 @@ def emit_all(
             "outbounds": [{"type": "direct", "tag": "direct"}],
         }
         fragment = singbox_route_fragment(
-            service_names, "direct", rules_dir="AI-Rules", final="direct"
+            service_names,
+            "direct",
+            rules_dir="AI-Rules",
+            groups=group_names,
         )
         singbox_config["outbounds"].extend(fragment["outbounds"])
         singbox_config["route"] = fragment["route"]
@@ -268,7 +288,7 @@ def emit_all(
     if "surge" in formats:
         surge_fragment_path = os.path.join(outdir, "surge", "fragment.conf")
         with open(surge_fragment_path, "w", encoding="utf-8") as fh:
-            fh.write(surge_fragment(service_names, "Proxy"))
+            fh.write(surge_fragment(service_names, "Proxy", groups=group_names))
         artifacts[_rel(surge_fragment_path, outdir)] = _sha256(
             surge_fragment_path
         )
@@ -276,7 +296,10 @@ def emit_all(
         with open(surge_profile_path, "w", encoding="utf-8") as fh:
             fh.write(
                 surge_profile(
-                    service_names, "PROXY", generated_at=generated_at
+                    service_names,
+                    "PROXY",
+                    generated_at=generated_at,
+                    groups=group_names,
                 )
             )
         artifacts[_rel(surge_profile_path, outdir)] = _sha256(
@@ -285,7 +308,9 @@ def emit_all(
 
     if "tower" in formats:
         tower_path = os.path.join(tower_dir, "ai-rules.yaml")
-        document = tower_document(service_names, tower_summaries, asn_mode=asn_mode)
+        document = tower_document(
+            service_names, tower_summaries, asn_mode=asn_mode, groups=group_names
+        )
         with open(tower_path, "w", encoding="utf-8") as fh:
             fh.write(
                 "\n".join(
@@ -301,21 +326,38 @@ def emit_all(
             )
         artifacts[_rel(tower_path, outdir)] = _sha256(tower_path)
 
+    if "flclash" in formats:
+        js_path = os.path.join(flclash_dir, "ai-rulec.js")
+        parent_groups = {pack_id: _prefix(pack_id) for pack_id in pack_children}
+        with open(js_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "// ai-rulec — FlClash override script\n"
+                f"// generated: {generated_at}\n"
+                "// FlClash -> Profile -> Override -> Script URL or local file.\n"
+                "// Only proxy-groups and rules are touched; nodes/providers pass through.\n\n"
+            )
+            fh.write(flclash_override(service_names, group_names, parent_groups))
+            fh.write("\n")
+        artifacts[_rel(js_path, outdir)] = _sha256(js_path)
+
     if "mihomo" in formats:
         service_groups = [
             {
-                "name": f"AI-{service}",
+                "name": group_names[service],
                 "type": "select",
                 "proxies": ["DIRECT"],
             }
             for service in service_names
         ]
-        ai_group = {
-            "name": "AI",
-            "type": "select",
-            "proxies": [f"AI-{service}" for service in service_names] + ["DIRECT"],
-        }
-        proxy_groups = service_groups + [ai_group]
+        parent_groups = [
+            {
+                "name": _prefix(pack_id),
+                "type": "select",
+                "proxies": children + ["DIRECT"],
+            }
+            for pack_id, children in pack_children.items()
+        ]
+        proxy_groups = service_groups + parent_groups
 
         meta = {
             "mode": "rule",
@@ -382,6 +424,7 @@ def emit_all(
         probes=probes,
         catalog=catalog,
         artifacts=artifacts,
+        packs=packs,
     )
 
 
@@ -397,6 +440,7 @@ def _write_lock(
     probes: dict[str, Any] | None,
     catalog: dict[str, Any],
     artifacts: dict[str, str],
+    packs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     lock = {
         "schema_version": 1,
@@ -405,6 +449,13 @@ def _write_lock(
         "probe_gate": probe_gate,
         "asn_mode": asn_mode,
         "formats": list(formats),
+        "packs": {
+            pack_id: {
+                "prefix": entry.get("prefix"),
+                "display_name": entry.get("display_name"),
+            }
+            for pack_id, entry in (packs or {}).items()
+        },
         "redistributable_only": bool(catalog.get("redistributable_only")),
         "excluded_sources": catalog.get("excluded_sources") or [],
         "excluded": excluded,

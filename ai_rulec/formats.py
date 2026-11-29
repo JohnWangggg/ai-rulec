@@ -49,6 +49,22 @@ def _dedupe(lines: list[str]) -> list[str]:
     return out
 
 
+def _group_map(
+    services: list[str], groups: dict[str, str] | None
+) -> dict[str, str]:
+    """service -> group name, defaulting to the original AI-<service>."""
+    return {service: (groups or {}).get(service, f"AI-{service}") for service in services}
+
+
+def _parent_map(group_map: dict[str, str]) -> dict[str, list[str]]:
+    """prefix -> child group names. Prefix == parent group name."""
+    parents: dict[str, list[str]] = {}
+    for name in group_map.values():
+        prefix = name.split("-", 1)[0]
+        parents.setdefault(prefix, []).append(name)
+    return parents
+
+
 def singbox_rules(summary: dict[str, Any], asn_mode: str = "keep") -> list[dict[str, Any]]:
     """Build sing-box rule objects.
 
@@ -124,6 +140,7 @@ def surge_fragment(
     target: str,
     rules_prefix: str = "AI-Rules",
     mapping: dict[str, str] | None = None,
+    groups: dict[str, str] | None = None,
 ) -> str:
     """Return the [Proxy Group] + [Rule] lines a Surge profile needs.
 
@@ -131,22 +148,24 @@ def surge_fragment(
     the profile itself (or applied by the `ai-rulec surge` subcommand).
     """
     mapping = mapping or {}
-    groups = [
-        f"AI-{service} = select, {mapping.get(service, target)}, DIRECT"
+    group_map = _group_map(services, groups)
+    parents = _parent_map(group_map)
+    lines = [
+        f"{group_map[service]} = select, {mapping.get(service, target)}, DIRECT"
         for service in services
     ]
-    groups.append(
-        "AI = select, " + ", ".join(f"AI-{s}" for s in services) + ", DIRECT"
-    )
+    for prefix, children in parents.items():
+        lines.append(f"{prefix} = select, " + ", ".join(children) + ", DIRECT")
     rules = [
-        f"RULE-SET,{rules_prefix}/{service}.list,AI-{service}" for service in services
+        f"RULE-SET,{rules_prefix}/{service}.list,{group_map[service]}"
+        for service in services
     ]
     return "\n".join(
         [
             "# ai-rulec — paste into your Surge profile",
             "# Provider lists live next to the profile: <profile dir>/AI-Rules/*.list",
             "[Proxy Group]",
-            *groups,
+            *lines,
             "",
             "[Rule]",
             *rules,
@@ -162,6 +181,7 @@ def surge_profile(
     mapping: dict[str, str] | None = None,
     rules_prefix: str = "AI-Rules",
     generated_at: str = "",
+    groups: dict[str, str] | None = None,
 ) -> str:
     """A complete, verifiable Surge profile.
 
@@ -170,15 +190,17 @@ def surge_profile(
     [Proxy] with your own nodes and keep the AI group/rule block.
     """
     mapping = mapping or {}
-    groups = [
-        f"AI-{service} = select, {mapping.get(service, target)}, DIRECT"
+    group_map = _group_map(services, groups)
+    parents = _parent_map(group_map)
+    group_lines = [
+        f"{group_map[service]} = select, {mapping.get(service, target)}, DIRECT"
         for service in services
     ]
-    groups.append(
-        "AI = select, " + ", ".join(f"AI-{service}" for service in services) + ", DIRECT"
-    )
+    for prefix, children in parents.items():
+        group_lines.append(f"{prefix} = select, " + ", ".join(children) + ", DIRECT")
     rules = [
-        f"RULE-SET,{rules_prefix}/{service}.list,AI-{service}" for service in services
+        f"RULE-SET,{rules_prefix}/{service}.list,{group_map[service]}"
+        for service in services
     ]
     return "\n".join(
         [
@@ -194,7 +216,7 @@ def surge_profile(
             f"{proxy_name} = direct",
             "",
             "[Proxy Group]",
-            *groups,
+            *group_lines,
             "",
             "[Rule]",
             *rules,
@@ -210,24 +232,28 @@ def singbox_route_fragment(
     mapping: dict[str, str] | None = None,
     rules_dir: str = "AI-Rules",
     format: str = "source",
-    final: str | None = "AI",
+    final: str | None = None,
+    groups: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     mapping = mapping or {}
+    group_map = _group_map(services, groups)
+    parents = _parent_map(group_map)
     outbounds = [
         {
             "type": "selector",
-            "tag": f"AI-{service}",
+            "tag": group_map[service],
             "outbounds": _unique([mapping.get(service, target), "direct"]),
         }
         for service in services
     ]
-    outbounds.append(
-        {
-            "type": "selector",
-            "tag": "AI",
-            "outbounds": [f"AI-{s}" for s in services] + ["direct"],
-        }
-    )
+    for prefix, children in parents.items():
+        outbounds.append(
+            {
+                "type": "selector",
+                "tag": prefix,
+                "outbounds": children + ["direct"],
+            }
+        )
     rule_set = [
         {
             "type": "local",
@@ -238,11 +264,12 @@ def singbox_route_fragment(
         for service in services
     ]
     rules = [
-        {"rule_set": [service], "outbound": f"AI-{service}"} for service in services
+        {"rule_set": [service], "outbound": group_map[service]}
+        for service in services
     ]
     route: dict[str, Any] = {"rule_set": rule_set, "rules": rules}
-    if final:
-        route["final"] = final
+    chosen_final = final if final is not None else (next(iter(parents), "direct"))
+    route["final"] = chosen_final
     return {"outbounds": outbounds, "route": route}
 
 
@@ -253,6 +280,7 @@ def tower_document(
     mapping: dict[str, str] | None = None,
     asn_mode: str = "keep",
     include_all_proxies: bool = True,
+    groups: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """A self-contained Clash document Tower can import as a rule scheme.
 
@@ -262,7 +290,8 @@ def tower_document(
     pool instead of falling back to DIRECT only.
     """
     mapping = mapping or {}
-    groups: list[dict[str, Any]] = []
+    group_map = _group_map(services, groups)
+    group_list: list[dict[str, Any]] = []
     providers: dict[str, dict[str, Any]] = {}
     rules: list[str] = []
     emitted: list[str] = []
@@ -280,30 +309,32 @@ def tower_document(
             "payload": payload,
         }
         group: dict[str, Any] = {
-            "name": f"AI-{service}",
+            "name": group_map[service],
             "type": "select",
             "proxies": _unique([mapping.get(service, target)]),
         }
         if include_all_proxies:
             group["include-all-proxies"] = True
-        groups.append(group)
-        rules.append(f"RULE-SET,{service},AI-{service}")
-    if not groups:
+        group_list.append(group)
+        rules.append(f"RULE-SET,{service},{group_map[service]}")
+    if not group_list:
         raise ValueError("tower format needs at least one service with rules")
-    groups.append(
-        {
-            "name": "AI",
-            "type": "select",
-            "proxies": [f"AI-{service}" for service in emitted] + ["DIRECT"],
-        }
-    )
+    parents = _parent_map({service: group_map[service] for service in emitted})
+    for prefix, children in parents.items():
+        group_list.append(
+            {
+                "name": prefix,
+                "type": "select",
+                "proxies": children + ["DIRECT"],
+            }
+        )
     return {
         "mixed-port": 7890,
         "mode": "rule",
         "log-level": "info",
-        "proxy-groups": groups,
+        "proxy-groups": group_list,
         "rule-providers": providers,
-        "rules": rules + ["MATCH,AI"],
+        "rules": rules + [f"MATCH,{next(iter(parents), 'DIRECT')}"],
     }
 
 

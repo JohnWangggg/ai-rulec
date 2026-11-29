@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.19.0] - 2026-11-29
+
+把「AI 规则」扩展成可插拔的 Service Packs：同一套编译器可以编 AI 服务，也可以编开发者出口。
+
+### Added
+
+- **Service Packs**：`config/packs.yaml` 注册表 + `config/packs/<id>.yaml` 服务文件；`build --pack ai|dev|ai,dev|all`（默认 `ai`，行为不变）。组名统一为 `<PREFIX>-<service>`，父组名等于 `<PREFIX>`（`AI`、`DEV`）。
+- **Dev pack**：GitHub、npm、PyPI、Docker、Hugging Face 五个开发者出口，带 HTTP/命令探针；配套 `ai-rulec devprobe --pack dev`。
+- **FlClash 覆写脚本**：`build --formats flclash` 产出 `out/flclash/ai-rulec.js`；只改 `proxy-groups` 与 `rules`，节点、provider、DNS、TUN 原样透传，按名称幂等重写。
+- `lock.json` 记录 `packs`（id、prefix、display_name）；`--formats all` 现在包含 `flclash`。
+
+### Changed
+
+- `emit`/`merge`/`apply` 的组名从固定的 `AI-<service>` 改为按 pack 前缀生成；单 pack（默认 `ai`）输出与 0.18.x 完全一致。
+- `tower` / `surge` / `sing-box` 的父组同样按 pack 生成，多 pack 时不再把所有服务塞进一个 `AI` 组。
+
+### Fixed
+
+- `--pack ai,dev` 时服务 id 跨 pack 冲突会明确报错（provider 名 = 服务 id）。
+
 ## [0.18.1] - 2026-11-23
 
 把 Tower 产物发布成固定 HTTPS 地址，同时不越过数据许可证边界。

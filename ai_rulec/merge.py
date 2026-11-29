@@ -79,13 +79,27 @@ def parse_target_map(items: list[str] | None) -> dict[str, str]:
     return mapping
 
 
-def _is_generated_rule(rule: str) -> bool:
+def _is_generated_rule(rule: str, prefixes: set[str]) -> bool:
     parts = [part.strip() for part in rule.split(",")]
     return (
         len(parts) == 3
         and parts[0] == "RULE-SET"
-        and parts[2] == f"AI-{parts[1]}"
+        and any(parts[2] == f"{prefix}-{parts[1]}" for prefix in prefixes)
     )
+
+
+def _meta_prefixes(meta: dict[str, Any]) -> set[str]:
+    """Group prefixes declared by a generated meta file (AI, DEV, ...)."""
+    prefixes: set[str] = set()
+    for group in meta.get("proxy-groups") or []:
+        if not isinstance(group, dict):
+            continue
+        name = str(group.get("name", ""))
+        if "-" in name:
+            prefix = name.split("-", 1)[0]
+            if prefix:
+                prefixes.add(prefix)
+    return prefixes
 
 
 def merge_profile(
@@ -120,7 +134,10 @@ def merge_profile(
                 f"mapping for {service!r} points to unknown target {service_target!r}"
             )
     for target_name in {target, *mapping.values()}:
-        if target_name == "AI" or target_name.startswith("AI-"):
+        if any(
+        target_name == prefix or target_name.startswith(f"{prefix}-")
+        for prefix in _meta_prefixes(meta)
+    ):
             raise ValueError(
                 f"target {target_name!r} is reserved for ai-rulec groups"
             )
@@ -183,14 +200,18 @@ def merge_profile(
     service_groups: list[dict[str, Any]] = []
     service_names: list[str] = []
     replaced_groups: list[str] = []
+    service_prefix: dict[str, str] = {}
     for group in meta_groups:
         if not isinstance(group, dict):
             raise ValueError("meta proxy-group entries must be mappings")
         name = str(group.get("name", ""))
-        if not name.startswith("AI-"):
+        if "-" not in name:
             continue
-        service = name[3:]
+        prefix, service = name.split("-", 1)
+        if not prefix or not service:
+            continue
         service_names.append(service)
+        service_prefix[service] = prefix
         existing = existing_groups.get(name)
         if existing is not None:
             if not replace_existing:
@@ -226,25 +247,36 @@ def merge_profile(
         )
 
     if not service_groups:
-        raise ValueError("meta config has no AI-<service> proxy-groups")
+        raise ValueError("meta config has no <PREFIX>-<service> proxy-groups")
     unknown_mappings = sorted(set(mapping) - set(service_names))
     if unknown_mappings:
         raise ValueError(
             f"mapping targets unknown services: {', '.join(unknown_mappings)}"
         )
 
-    parent = {
-        "name": "AI",
-        "type": "select",
-        "proxies": [str(group["name"]) for group in service_groups] + ["DIRECT"],
-    }
-    existing_parent = existing_groups.get("AI")
-    if existing_parent is not None:
-        if not replace_existing:
-            raise ValueError("proxy-group name collision: AI")
-        if existing_parent.get("type") != "select":
-            raise ValueError("proxy-group 'AI' exists but is not a select group")
-        replaced_groups.append("AI")
+    prefixes: dict[str, list[str]] = {}
+    for group in service_groups:
+        name = str(group["name"])
+        prefix = service_prefix.get(name.split("-", 1)[1], name.split("-", 1)[0])
+        prefixes.setdefault(prefix, []).append(name)
+    parents: list[dict[str, Any]] = []
+    for prefix, children in prefixes.items():
+        parents.append(
+            {
+                "name": prefix,
+                "type": "select",
+                "proxies": children + ["DIRECT"],
+            }
+        )
+        existing_parent = existing_groups.get(prefix)
+        if existing_parent is not None:
+            if not replace_existing:
+                raise ValueError(f"proxy-group name collision: {prefix}")
+            if existing_parent.get("type") != "select":
+                raise ValueError(
+                    f"proxy-group {prefix!r} exists but is not a select group"
+                )
+            replaced_groups.append(prefix)
 
     meta_rules = [
         str(rule)
@@ -253,12 +285,13 @@ def merge_profile(
     ]
     base_rules = [str(rule) for rule in (merged.get("rules") or [])]
     removed_rules: list[str] = []
+    prefix_set = set(prefixes)
     if replace_existing:
         removed_rules = [
-            rule for rule in base_rules if _is_generated_rule(rule)
+            rule for rule in base_rules if _is_generated_rule(rule, prefix_set)
         ]
         base_rules = [
-            rule for rule in base_rules if not _is_generated_rule(rule)
+            rule for rule in base_rules if not _is_generated_rule(rule, prefix_set)
         ]
     match_index = next(
         (
@@ -284,7 +317,8 @@ def merge_profile(
             rules.append(rule)
 
     new_groups = {str(group["name"]): group for group in service_groups}
-    new_groups["AI"] = parent
+    for parent in parents:
+        new_groups[str(parent["name"])] = parent
     existing_group_names = set(existing_groups)
     merged_groups: list[Any] = []
     for group in merged.get("proxy-groups") or []:
@@ -293,7 +327,7 @@ def merge_profile(
             continue
         name = str(group.get("name", ""))
         merged_groups.append(new_groups.get(name, group))
-    for group in service_groups + [parent]:
+    for group in service_groups + parents:
         if str(group["name"]) not in existing_group_names:
             merged_groups.append(group)
 
@@ -312,7 +346,7 @@ def merge_profile(
         "groups_added": len(
             [
                 group
-                for group in service_groups + [parent]
+                for group in service_groups + parents
                 if str(group["name"]) not in existing_group_names
             ]
         ),

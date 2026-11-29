@@ -84,7 +84,7 @@ export SOURCE_ROOT="$PWD/.sources"
 #    探针默认走本机代理（proxy auto），否则 CN 直连会把可用的 AI 域名判成 tls_fail
 ai-rulec build --asn-mode drop --probe --probe-proxy auto
 
-# 一次出齐 mihomo / sing-box / Surge / Tower 四套产物
+# 一次出齐 mihomo / sing-box / Surge / Tower / FlClash 五套产物
 ai-rulec build --asn-mode drop --probe --probe-proxy auto --formats all
 
 # 4. 检查当前 FlClash profile 和 provider cache
@@ -131,7 +131,7 @@ ai-rulec service uninstall              # 停止并移除
 
 | 命令 | 作用 | 关键安全开关 |
 |---|---|---|
-| `build` | 生成 catalog、coverage、每服务 provider、mihomo 配置 | `--asn-mode keep\|drop`、`--raw`、`--probe-proxy` |
+| `build` | 生成 catalog、coverage、每服务 provider、mihomo 配置 | `--pack ai\|dev\|all`、`--asn-mode keep\|drop`、`--raw`、`--probe-proxy` |
 | `probe` | 探测 catalog 域名的 DNS/TLS/HTTP 可达性，写 `out/probes.json` | `--timeout`、`--workers`、`--limit`、`--proxy auto\|direct\|URL` |
 | `discover` | 找 FlClash profile/config，标记是否已管理 | `--root`、`--json` |
 | `status` | 一次性看 profile/缓存/端口/watch/agent 健康 | `--health`、`--json` |
@@ -145,6 +145,7 @@ ai-rulec service uninstall              # 停止并移除
 | `singbox` | 把 AI selector/rule-set 补丁进现有 sing-box/Hiddify config | `--dry-run`、`--map`、`--absolute-paths`、`--no-backup` |
 | `singbox-watch` | 订阅刷新后自动重打 Hiddify/sing-box 补丁 | `--once`、`--dry-run`、`--force`、`--interval` |
 | `health` | 检查 Antigravity/Muse/Claude Code/Codex 等 agent 的 HTTP 端点与本地 CLI | `--proxy auto\|direct\|URL`、`--compare`、`--agent` |
+| `devprobe` | 按 pack 声明探测服务端点（GitHub/npm/PyPI/Docker/HF） | `--pack dev`、`--service`、`--proxy` |
 | `service` | 注册/查询/移除后台 watch（launchd / systemd user / 计划任务） | `--dry-run`、`--json`、`--interval` |
 | `ui` | 本地 Web 控制台，loopback + 一次性 token | `--port`、`--no-open` |
 
@@ -156,9 +157,23 @@ ai-rulec service uninstall              # 停止并移除
 | `sing-box` | `out/singbox/AI-Rules/*.json`（rule-set v3）、`out/singbox/config.json` | sing-box / Hiddify / SFA |
 | `surge` | `out/surge/AI-Rules/*.list`、`out/surge/fragment.conf`、`out/surge/profile.conf` | Surge（`.list` 可直接被 `RULE-SET,路径,策略` 引用） |
 | `tower` | `out/tower/ai-rules.yaml` | Tower（规则方案导入；单文件、inline provider） |
+| `flclash` | `out/flclash/ai-rulec.js` | FlClash 覆写脚本（只改组与规则，节点/provider 透传） |
 | `all` | 以上全部 | — |
 
 sing-box 没有 ASN 匹配器，`ip_asn` 会被丢弃（`asn_mode` 对 sing-box 无效）；Surge 的 `.list` 保留 `IP-ASN`。
+
+### Service Packs
+
+`build` 的输入是 pack，不是单一服务表。默认 `--pack ai` 与 0.18.x 完全一致；`--pack dev` 编开发者出口；`--pack ai,dev` 一次编两组：
+
+```bash
+ai-rulec build --pack ai,dev --asn-mode drop --probe --probe-proxy auto --formats all
+```
+
+- 组名 `<PREFIX>-<service>`，父组名等于 `<PREFIX>`：`AI-openai` → `AI`，`DEV-github` → `DEV`。
+- 服务 id 跨 pack 必须唯一（provider 名就是服务 id）。
+- pack 文件在 `config/packs/<id>.yaml`，注册表在 `config/packs.yaml`；细节见 [docs/SERVICE-PACKS.md](docs/SERVICE-PACKS.md)。
+- `devprobe` 只跑 pack 里声明的探针，例如 `ai-rulec devprobe --pack dev --proxy auto`。
 
 `apply` 默认：
 

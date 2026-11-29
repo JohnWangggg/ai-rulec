@@ -125,34 +125,53 @@ def _section(chunks: list[tuple[str | None, list[str]]], name: str) -> list[str]
     return None
 
 
-def _is_ai_line(line: str) -> bool:
+def _is_generated_name(name: str, prefixes: set[str]) -> bool:
+    return name in prefixes or any(name.startswith(f"{prefix}-") for prefix in prefixes)
+
+
+def _is_ai_line(line: str, prefixes: set[str]) -> bool:
     stripped = line.strip()
     if stripped.startswith("#") or not stripped:
         return False
     head = stripped.split("=", 1)[0].strip()
-    return head == "AI" or head.startswith("AI-")
+    return _is_generated_name(head, prefixes)
 
 
-def _is_ai_rule(line: str) -> bool:
+def _is_ai_rule(line: str, prefixes: set[str]) -> bool:
     parts = [part.strip() for part in line.strip().split(",")]
     if len(parts) < 3 or parts[0].upper() != "RULE-SET":
         return False
-    return parts[2] == "AI" or parts[2].startswith("AI-")
+    return _is_generated_name(parts[2], prefixes)
 
 
-def _ai_groups(services: list[str], target: str, mapping: dict[str, str]) -> list[str]:
-    groups = [
-        f"AI-{service} = select, {mapping.get(service, target)}, DIRECT"
+def _ai_groups(
+    services: list[str],
+    target: str,
+    mapping: dict[str, str],
+    groups: dict[str, str] | None = None,
+) -> list[str]:
+    from .formats import _group_map, _parent_map
+
+    group_map = _group_map(services, groups)
+    lines = [
+        f"{group_map[service]} = select, {mapping.get(service, target)}, DIRECT"
         for service in services
     ]
-    groups.append(
-        "AI = select, " + ", ".join(f"AI-{service}" for service in services) + ", DIRECT"
-    )
-    return groups
+    for prefix, children in _parent_map(group_map).items():
+        lines.append(f"{prefix} = select, " + ", ".join(children) + ", DIRECT")
+    return lines
 
 
-def _ai_rules(services: list[str], prefix: str) -> list[str]:
-    return [f"RULE-SET,{prefix}/{service}.list,AI-{service}" for service in services]
+def _ai_rules(
+    services: list[str], prefix: str, groups: dict[str, str] | None = None
+) -> list[str]:
+    from .formats import _group_map
+
+    group_map = _group_map(services, groups)
+    return [
+        f"RULE-SET,{prefix}/{service}.list,{group_map[service]}"
+        for service in services
+    ]
 
 
 def patch_profile(
@@ -163,6 +182,7 @@ def patch_profile(
     mapping: dict[str, str] | None = None,
     rules_prefix: str = "AI-Rules",
     rules_position: str = "top",
+    groups: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     mapping = mapping or {}
     chunks = split_sections(text)
@@ -177,9 +197,13 @@ def patch_profile(
             "cannot infer a Surge policy; pass --target or add a select group"
         )
 
-    existing_groups = [line for line in group_lines if _is_ai_line(line)]
-    kept_groups = [line for line in group_lines if not _is_ai_line(line)]
-    new_groups = _ai_groups(services, chosen, mapping)
+    from .formats import _group_map
+
+    group_map = _group_map(services, groups)
+    prefixes = {name.split("-", 1)[0] for name in group_map.values()}
+    existing_groups = [line for line in group_lines if _is_ai_line(line, prefixes)]
+    kept_groups = [line for line in group_lines if not _is_ai_line(line, prefixes)]
+    new_groups = _ai_groups(services, chosen, mapping, groups)
 
     for header, lines in chunks:
         if header and header.lower() == "[proxy group]":
@@ -189,8 +213,8 @@ def patch_profile(
     if rule_lines is None:
         raise ValueError("profile has no [Rule] section")
 
-    kept_rules = [line for line in rule_lines if not _is_ai_rule(line)]
-    new_rules = _ai_rules(services, rules_prefix)
+    kept_rules = [line for line in rule_lines if not _is_ai_rule(line, prefixes)]
+    new_rules = _ai_rules(services, rules_prefix, groups)
     if rules_position == "before-final":
         index = len(kept_rules)
         for position, line in enumerate(kept_rules):
@@ -242,6 +266,7 @@ def apply_surge(
     rules_position: str = "top",
     dry_run: bool = False,
     backup: bool = True,
+    groups: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Copy rule lists next to the profile and patch it, validating first."""
     profile_path = os.path.abspath(profile_path)
@@ -259,6 +284,7 @@ def apply_surge(
         target=target,
         mapping=mapping,
         rules_position=rules_position,
+        groups=groups,
     )
     report["profile"] = profile_path
     report["rules_dir"] = rules_dir

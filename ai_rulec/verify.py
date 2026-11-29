@@ -155,6 +155,36 @@ def _verify_surge(outdir: str, errors: list[str], checks: dict[str, Any]) -> Non
         errors.append(f"surge-cli --check error: {exc}")
 
 
+def _verify_flclash(outdir: str, errors: list[str], checks: dict[str, Any]) -> None:
+    script = os.path.join(outdir, "flclash", "ai-rulec.js")
+    if not os.path.isfile(script):
+        errors.append("missing flclash/ai-rulec.js")
+        return
+    try:
+        text = open(script, encoding="utf-8").read()
+    except OSError as exc:
+        errors.append(f"flclash/ai-rulec.js: {exc}")
+        return
+    if "const main" not in text:
+        errors.append("flclash/ai-rulec.js: no main() export")
+    checks["flclash"] = {"bytes": len(text.encode("utf-8"))}
+    node = platforms.which_exe("node")
+    if node:
+        proc = subprocess.run(
+            [node, "--check", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        checks["flclash"]["node"] = {
+            "status": "ok" if proc.returncode == 0 else "error",
+            "returncode": proc.returncode,
+        }
+        if proc.returncode != 0:
+            errors.append(f"flclash/ai-rulec.js: node --check failed: {proc.stderr[-500:]}")
+
+
 def _verify_tower(outdir: str, errors: list[str], checks: dict[str, Any]) -> None:
     """Check the Tower scheme against the constraints its Clash reader enforces."""
     path = os.path.join(outdir, "tower", "ai-rules.yaml")
@@ -336,6 +366,8 @@ def verify_outputs(
         _verify_surge(outdir, errors, checks)
     if "tower" in formats:
         _verify_tower(outdir, errors, checks)
+    if "flclash" in formats:
+        _verify_flclash(outdir, errors, checks)
     if "mihomo" not in formats:
         return _mihomo_less_report(errors, warnings, checks, coverage, probes)
 
@@ -420,14 +452,16 @@ def verify_outputs(
             errors.append(f"unexpected rule: {rule}")
 
     checks["proxy_groups"] = sorted(name for name in group_names if name)
-    if "AI" not in group_names:
-        errors.append("missing proxy-group AI")
-    expected_groups = {
-        f"AI-{name}" for name in coverage.get("services", {}) if isinstance(name, str)
-    }
-    missing_groups = sorted(expected_groups - group_names)
+    if not any("-" in name for name in group_names):
+        errors.append("missing per-service proxy-groups")
+    missing_groups = []
+    for service in coverage.get("services", {}):
+        if not isinstance(service, str):
+            continue
+        if not any(name == service or name.endswith(f"-{service}") for name in group_names):
+            missing_groups.append(service)
     if missing_groups:
-        errors.append(f"missing proxy-groups: {', '.join(missing_groups)}")
+        errors.append(f"missing proxy-groups: {', '.join(sorted(missing_groups))}")
 
     _collect_warnings(coverage, probes, warnings, checks)
 

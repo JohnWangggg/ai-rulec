@@ -34,7 +34,7 @@ Changelog = "https://github.com/JohnWangggg/ai-rulec/blob/main/CHANGELOG.md"
 packages = ["ai_rulec"]
 
 [tool.setuptools.package-data]
-ai_rulec = ["data/*.yaml"]
+ai_rulec = ["data/*.yaml", "data/packs/*.yaml"]
 
 [tool.setuptools.dynamic]
 version = { attr = "ai_rulec.__version__" }

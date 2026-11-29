@@ -86,6 +86,7 @@ def reconcile(
     dry_run: bool = False,
     force: bool = False,
     state_path: str | None = None,
+    groups: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     config_path = os.path.abspath(os.path.expanduser(config_path))
     if not os.path.exists(config_path):
@@ -138,6 +139,7 @@ def reconcile(
             mapping=mapping,
             dry_run=dry_run,
             backup=backup,
+            groups=groups,
         )
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         result.update({"ok": False, "action": "apply_failed", "errors": [str(exc)]})
@@ -196,6 +198,7 @@ def watch(
     force: bool = False,
     state_path: str | None = None,
     json_output: bool = True,
+    groups: dict[str, str] | None = None,
 ) -> int:
     path = config_path
     if not path:
@@ -225,6 +228,7 @@ def watch(
                 dry_run=dry_run,
                 force=force,
                 state_path=state_path,
+                groups=groups,
             )
             if json_output:
                 print(json.dumps(result, ensure_ascii=False))

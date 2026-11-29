@@ -12,6 +12,11 @@ sources:
       anthropic: data/anthropic
       gemini: data/google-gemini
       copilot: data/github-copilot
+      github: data/github
+      npm: data/npmjs
+      pypi: data/python
+      docker: data/docker
+      huggingface: data/huggingface
       cursor: data/cursor
       windsurf: data/windsurf
       xai: data/xai

@@ -1,0 +1,79 @@
+pack: dev
+display_name: 开发者出口
+services:
+  github:
+    display_name: GitHub
+    aliases: [github, gh]
+    known_domains:
+      - github.com
+      - api.github.com
+      - codeload.github.com
+      - raw.githubusercontent.com
+      - objects.githubusercontent.com
+      - githubusercontent.com
+      - githubassets.com
+      - github.githubassets.com
+    known_processes: [git, gh]
+    probes:
+      - type: http
+        url: https://api.github.com/
+        expect: [200]
+      - type: command
+        command: ["git", "ls-remote", "https://github.com/git/git.git", "HEAD"]
+        timeout: 15
+
+  npm:
+    display_name: npm
+    aliases: [npm, node]
+    known_domains:
+      - registry.npmjs.org
+      - npmjs.com
+      - nodejs.org
+      - registry.yarnpkg.com
+    known_processes: [node, npm, pnpm, yarn, bun]
+    probes:
+      - type: http
+        url: https://registry.npmjs.org/-/ping
+        expect: [200]
+
+  pypi:
+    display_name: PyPI
+    aliases: [pypi, pip]
+    known_domains:
+      - pypi.org
+      - files.pythonhosted.org
+      - pythonhosted.org
+    known_processes: [pip, pip3, uv, poetry]
+    probes:
+      - type: http
+        url: https://pypi.org/pypi/pip/json
+        expect: [200]
+
+  docker:
+    display_name: Docker Hub
+    aliases: [docker, dockerhub]
+    known_domains:
+      - registry-1.docker.io
+      - auth.docker.io
+      - production.cloudflare.docker.com
+      - hub.docker.com
+      - docker.io
+    known_processes: [docker, dockerd, containerd]
+    probes:
+      - type: http
+        url: https://registry-1.docker.io/v2/
+        expect: [401]
+
+  huggingface:
+    display_name: Hugging Face
+    aliases: [huggingface, hf]
+    known_domains:
+      - huggingface.co
+      - cdn-lfs.huggingface.co
+      - cdn-lfs-us-1.huggingface.co
+      - hf.co
+    known_processes: [huggingface-cli, hf]
+    probes:
+      - type: http
+        url: https://huggingface.co/api/models?limit=1
+        expect: [200]

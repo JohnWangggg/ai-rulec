@@ -1,0 +1,15 @@
+# Service pack registry.
+#
+# A pack is a self-contained set of services. `ai` is the original catalog;
+# `dev` covers the developer egress most coding agents depend on. Add a pack
+# here, add its file under config/packs/, and copy both into ai_rulec/data/
+# so a wheel install ships the same defaults.
+packs:
+  ai:
+    display_name: AI
+    prefix: AI
+    services: services.yaml
+  dev:
+    display_name: 开发者出口
+    prefix: DEV
+    services: packs/dev.yaml
