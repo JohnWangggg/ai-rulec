@@ -56,7 +56,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1   # Windows
 
 # 或者不装服务，手动跑核心链路
-python3 -m pip install "git+https://github.com/JohnWangggg/ai-rulec.git"   # 或下载 Releases 里的 wheel 安装
+python3 -m pip install ai-rulec
 ./scripts/fetch_sources.sh                              # 拉取规则源（约 20MB）
 ai-rulec build --asn-mode drop --probe --probe-proxy auto --formats all
 ai-rulec apply --latest --dry-run && ai-rulec apply --latest

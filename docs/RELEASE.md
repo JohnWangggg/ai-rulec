@@ -73,6 +73,6 @@ cd /tmp && /tmp/venv/bin/ai-rulec health --list
 
 - [x] `git tag v0.23.1` 推送到远端（`v0.16.0`–`v0.23.0` 已存在）
 - [x] GitHub Releases 附 wheel 与源码包（`v0.20.0` 起每版附带）
-- [ ] PyPI 上传：走 trusted publishing（`.github/workflows/publish-pypi.yml`，OIDC 免凭证）——一次性在 pypi.org 配置 pending publisher（项目名 ai-rulec / workflow publish-pypi.yml / environment pypi）+ GitHub 仓库创建 `pypi` environment，之后每次 Release 自动发布；无需本地 token。发布前再跑一次第 3、4 节
+- [x] PyPI 上传：走 trusted publishing（`v0.23.1` 已首发 https://pypi.org/project/ai-rulec/ ，干净 venv 实装实测通过）——流程说明：（`.github/workflows/publish-pypi.yml`，OIDC 免凭证）——一次性在 pypi.org 配置 pending publisher（项目名 ai-rulec / workflow publish-pypi.yml / environment pypi）+ GitHub 仓库创建 `pypi` environment，之后每次 Release 自动发布；无需本地 token。发布前再跑一次第 3、4 节
 - [x] 仓库开启 Private vulnerability reporting（2026-11-29 通过 API 开启，HTTP 204）
 - [ ] 确认内部审查报告的整改状态与本文的版本号一致
