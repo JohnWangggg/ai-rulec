@@ -845,6 +845,21 @@ def _learn(args: argparse.Namespace) -> int:
         )
     if count:
         print("review these candidates before adding them to services.yaml; nothing was changed")
+    if getattr(args, "snippet", False) and count:
+        from .learn import load_service_catalog, render_snippet
+
+        catalog = load_service_catalog()
+        fragment = render_snippet(report, catalog)
+        print()
+        if fragment:
+            print("# --- paste into services.yaml ------------------------------------------")
+            print("# config/services.yaml REPLACES the bundled default as a whole file;")
+            print("# merge these entries under each service's existing known_domains list.")
+            print("# The hosts are verbatim observations; widening to the apex is your call")
+            print("# (never widen a shared-CDN/cloud apex). Then rebuild + re-apply.")
+            print(fragment, end="")
+        else:
+            print("snippet: nothing new; every candidate is already covered by known_domains")
     return 0
 
 
@@ -1616,6 +1631,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     learn.add_argument("--out", default=None, help="build directory holding learned-domains.json")
     learn.add_argument("--json", action="store_true")
+    learn.add_argument(
+        "--snippet",
+        action="store_true",
+        help="print candidates as a paste-ready services.yaml fragment",
+    )
     learn.set_defaults(func=_learn)
 
     status = sub.add_parser(

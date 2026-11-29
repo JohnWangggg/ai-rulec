@@ -21,6 +21,7 @@ from ai_rulec.learn import (
     discover_controller,
     fetch_connections,
     read_suggestions,
+    render_snippet,
     sample_connections,
 )
 from ai_rulec.watch import reconcile_once
@@ -375,3 +376,68 @@ class WatchLearningIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RenderSnippetTest(unittest.TestCase):
+    def _services(self):
+        return {
+            "anthropic": {
+                "aliases": ["anthropic", "claude"],
+                "known_domains": ["claude.ai", "anthropic.com"],
+            },
+            "openai": {
+                "aliases": ["openai", "chatgpt"],
+                "known_domains": ["openai.com"],
+            },
+        }
+
+    def _candidate(self, domain, services, count=3, apex=None):
+        return {
+            "domain": domain,
+            "apex": apex or domain,
+            "services": services,
+            "matches": [],
+            "count": count,
+            "first_seen": "2026-01-01T00:00:00",
+            "last_seen": "2026-01-02T00:00:00",
+            "sample_chains": [],
+            "sample_rules": [],
+        }
+
+    def test_groups_by_primary_service_with_evidence(self):
+        report = {"candidates": [
+            self._candidate("cdn-claude-x.example.com", ["anthropic"], count=7),
+            self._candidate("oai-cdn.example.net", ["openai"]),
+        ]}
+        out = render_snippet(report, self._services())
+        self.assertIn("services:", out)
+        self.assertIn("  anthropic:", out)
+        self.assertIn("      - cdn-claude-x.example.com  # learned: count=7", out)
+        self.assertIn("apex=cdn-claude-x.example.com", out)
+        self.assertIn("  openai:", out)
+        self.assertLess(out.index("anthropic"), out.index("openai"))
+
+    def test_skips_domains_already_covered_by_known(self):
+        report = {"candidates": [
+            self._candidate("api.anthropic.com", ["anthropic"]),  # subdomain of known
+            self._candidate("claude.ai", ["anthropic"]),          # exact known
+        ]}
+        self.assertEqual(render_snippet(report, self._services()), "")
+
+    def test_alternative_services_noted_in_comment(self):
+        report = {"candidates": [
+            self._candidate("shared.example.com", ["anthropic", "openai"]),
+        ]}
+        out = render_snippet(report, self._services())
+        self.assertIn("also_matches=openai", out)
+        # grouped under the alphabetically-first service only
+        entries = [ln for ln in out.splitlines() if ln.strip().startswith("- ")]
+        self.assertEqual(len(entries), 1)
+        self.assertIn("  anthropic:", out)
+        self.assertNotIn("  openai:", out)
+
+    def test_empty_or_malformed_candidates(self):
+        self.assertEqual(render_snippet({"candidates": []}, self._services()), "")
+        self.assertEqual(render_snippet({}, self._services()), "")
+        report = {"candidates": [self._candidate("x.example.com", [])]}
+        self.assertEqual(render_snippet(report, self._services()), "")

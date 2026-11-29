@@ -643,6 +643,59 @@ def sample_connections(
     return result
 
 
+def render_snippet(
+    report: dict[str, Any],
+    services: dict[str, dict[str, Any]],
+) -> str:
+    """Render review candidates as a paste-ready services.yaml fragment.
+
+    The fragment is verbatim observed hosts grouped under their best-guess
+    service.  The apex is only mentioned in the evidence comment: widening to an
+    apex is exactly the kind of decision a human must make (a shared-CDN apex
+    must never become a DOMAIN-SUFFIX entry).  Domains already covered by the
+    service's curated ``known_domains`` are dropped defensively.
+    """
+    candidates = report.get("candidates") or []
+    lines: list[str] = []
+    for item in candidates:
+        domain = str(item.get("domain") or "")
+        if not domain:
+            continue
+        names = sorted(str(n) for n in item.get("services") or [])
+        if not names:
+            continue
+        primary = names[0]
+        cfg = services.get(primary) or {}
+        known = {
+            normalize_host(d) for d in cfg.get("known_domains") or []
+        }
+        if domain in known or any(
+            domain.endswith("." + entry) for entry in known if entry
+        ):
+            continue
+        evidence = (
+            f"count={int(item.get('count') or 0)}"
+            f" last={item.get('last_seen') or '-'}"
+            f" apex={item.get('apex') or '-'}"
+        )
+        if len(names) > 1:
+            evidence += f" also_matches={','.join(names[1:])}"
+        lines.append((primary, domain, evidence))
+
+    if not lines:
+        return ""
+    lines.sort(key=lambda row: (row[0], row[1]))
+    out = ["services:"]
+    current: str | None = None
+    for service, domain, evidence in lines:
+        if service != current:
+            out.append(f"  {service}:")
+            out.append("    known_domains:")
+            current = service
+        out.append(f"      - {domain}  # learned: {evidence}")
+    return "\n".join(out) + "\n"
+
+
 def compact_report(report: dict[str, Any]) -> dict[str, Any]:
     """Small watch-result projection; never includes candidate connection detail."""
     summary = report.get("summary") or {}

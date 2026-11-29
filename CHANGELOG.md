@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.23.1] - 2026-11-29
+
+learn 候选可以直接生成粘贴即用的 services.yaml 片段；PyPI 发布流水线就绪。
+
+### Added
+
+- **`learn --snippet`**：把候选域名渲染成分组好的 YAML 片段（按候选服务分组、verbatim 观察主机、注释带 count/last/apex/also_matches 证据），并印出粘贴指引——`config/services.yaml` 是整文件覆盖式替换，必须合入各服务现有 `known_domains`；apex 是否放宽由人判断（共享 CDN apex 永不应放宽，这正是学习器存在的理由）。已被 known_domains 覆盖的候选防御性去重。`render_snippet()` 4 个新测试。
+- **PyPI trusted publishing 工作流**（`.github/workflows/publish-pypi.yml`）：Release 发布或手动触发时构建 + twine check + OIDC 发布，任何环节都不存长期 token。一次性配置步骤写在 workflow 注释与 `docs/RELEASE.md` 第 7 节。
+
+
 ## [0.23.0] - 2026-11-29
 
 控制台能审阅漏网域名候选；一致性审计提速 2.5-3.5 倍；README 全面重写。
