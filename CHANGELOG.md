@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.22.1] - 2026-11-29
+
+修复 0.22.0 的 CI 扫描失败：敏感信息扫描器把「处理凭证的代码」误判为「提交的凭证」。
+
+### Fixed
+
+- **`check_secrets.py` 精度修正**：`credential-assignment` 不再命中右值为代码表达式的赋值（`secret = data.get("secret")`、`secret=controller.get(...)`——真实泄露的凭证是裸 token，永远不会含括号）；新增精确占位值豁免（`test-secret` 等测试 fixture，真实凭证不会自称 test）。yaml 无引号字面量、引号字面量等真实泄露形态**仍会命中**（`tests/test_check_secrets.py` 新增 5 个正反回归，fixture 按惯例拆分字符串避免自指）。
+- 背景：0.22.0 引入 mihomo controller secret 的运行时处理后，扫描器在三平台 CI 全红；本地扫描漏报的原因是扫描器只查 `git ls-files` 跟踪文件，未提交的新文件不可见。
+
 ## [0.22.0] - 2026-11-29
 
 watch 学会发现漏网域名；verify 会拦截危险的自动切换出口组；每个 AI CLI 的代理行为有了知识库。

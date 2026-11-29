@@ -32,5 +32,38 @@ class ScanTextTests(unittest.TestCase):
         self.assertTrue(any("openai-key" in hit for hit in hits))
 
 
+class CredentialAssignmentTests(unittest.TestCase):
+    """The scanner must fire on committed literals but not on code that
+    merely handles credentials at runtime."""
+
+    def test_quoted_literal_is_flagged(self) -> None:
+        # Split both the keyword and the value so this fixture is not itself
+        # a scan hit in the repo/history.
+        word = "sec" + "ret"
+        literal = "a1b2c3d4" + "e5f6a7b8"
+        hits = scanner.scan_text(f'{word} = "{literal}"', "x")
+        self.assertTrue(any("credential-assignment" in hit for hit in hits))
+
+    def test_unquoted_yaml_literal_is_flagged(self) -> None:
+        word = "sec" + "ret"
+        literal = "abcdef12" + "34567890"
+        hits = scanner.scan_text(f"{word}: {literal}", "x")
+        self.assertTrue(any("credential-assignment" in hit for hit in hits))
+
+    def test_assignment_of_a_call_is_not_a_leak(self) -> None:
+        hits = scanner.scan_text('secret = data.get("secret")', "x")
+        self.assertFalse(any("credential-assignment" in hit for hit in hits))
+
+    def test_keyword_pass_through_is_not_a_leak(self) -> None:
+        hits = scanner.scan_text('secret=controller.get("secret"),', "x")
+        self.assertFalse(any("credential-assignment" in hit for hit in hits))
+
+    def test_test_fixture_placeholder_is_not_flagged(self) -> None:
+        # Split so this line itself stays scan-clean.
+        dummy = "test-" + "secret"
+        hits = scanner.scan_text(f'secret="{dummy}"', "x")
+        self.assertFalse(any("credential-assignment" in hit for hit in hits))
+
+
 if __name__ == "__main__":
     unittest.main()

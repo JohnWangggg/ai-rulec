@@ -29,6 +29,33 @@ PATTERNS: dict[str, re.Pattern[str]] = {
 }
 
 
+# Exact dummy values used in test fixtures.  Real credentials never say
+# "test-secret"; treating them as hits would force tests into obfuscation.
+PLACEHOLDER_VALUES = {
+    "test-secret",
+    "test-token",
+    "test-key",
+    "dummy",
+    "changeme",
+    "redacted",
+}
+
+
+def _credential_value(match: re.Match) -> str:
+    """The right-hand side of a credential-looking assignment."""
+    return match.group(0).split("=", 1)[-1].split(":", 1)[-1].strip().strip("'\"")
+
+
+def _is_code_expression(value: str) -> bool:
+    """``secret = data.get(`` is an assignment of code, not a committed secret.
+
+    Real leaked credentials are bare tokens; they never contain a parenthesis.
+    Without this guard every legitimate line that *handles* a credential
+    (reading config, passing it to a HTTP helper) would be unwritable.
+    """
+    return "(" in value
+
+
 def _mask(value: str, keep: int = 6) -> str:
     return value[:keep] + "…" if len(value) > keep else "…"
 
@@ -46,6 +73,10 @@ def scan_text(text: str, where: str) -> list[str]:
                 "@users.noreply.github.com"
             ):
                 continue
+            if name == "credential-assignment":
+                value = _credential_value(match)
+                if _is_code_expression(value) or value in PLACEHOLDER_VALUES:
+                    continue
             hits.append(f"{where}:{lineno}: {name}: {_mask(match.group(0))}")
     return hits
 
