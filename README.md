@@ -63,7 +63,7 @@ ai-rulec ui --port 9000 --no-open
 
 ## 快速开始
 
-两种用法：仓库内直接跑（`python3 -m ai_rulec ...`），或用 pip 装（`ai-rulec ...`）。配置默认随包分发（`ai_rulec/data/*.yaml`），装完即可用；仓库根目录的 `config/services.yaml`、`config/agents.yaml`、`sources.yaml` 存在时会优先于内置默认值。
+两种用法：仓库内直接跑（`python3 -m ai_rulec ...`），或用 pip 装（`ai-rulec ...`）。配置默认随包分发（`ai_rulec/data/*.yaml`），装完即可用；仓库根目录的 `config/services.yaml`、`config/agents.yaml`、`config/packs.yaml`、`sources.yaml` 存在时会优先于内置默认值。
 
 下面的命令是 POSIX shell 写法（macOS / Linux）。Windows 上把 `python3` 换成 `python`、`export VAR=...` 换成 `$env:VAR = "..."`；`scripts/fetch_sources.sh` 需要 bash，Windows 上改由 `scripts/install.ps1` 用 `git clone` 拉同样一批来源（需要 Git for Windows），已有 `.sources\` 时不会重复拉取。详见 [docs/WINDOWS.md](docs/WINDOWS.md)。
 
@@ -335,10 +335,13 @@ ai_rulec/
   watch.py      # reconcile 状态机与文件锁
   status.py     # 只读状态
   health.py     # agent HTTP/binary 健康检查
+  devprobe.py   # dev pack 的 HTTP / 命令探针
+  jsformat.py   # FlClash 覆写脚本生成
   models.py     # 规则与服务的 dataclass 定义
   normalize.py  # 域名归一化、共享域名单、排除规则
   verify.py     # mihomo / sing-box / surge-cli 校验器调用
   defaults.py   # 内置默认配置解析（内置包 -> 本地覆盖）
+  packs.py      # pack 注册表：ai / dev，组前缀与跨 pack 重名检查
   paths.py      # 最近一次 build 的输出、跨目录 --meta、mihomo 定位
   platforms.py  # 跨平台：目录、客户端候选路径、原子写重试、链接/复制、which
   service.py    # 后台服务：launchd / systemd user / 计划任务
@@ -351,6 +354,7 @@ docs/
   PLATFORMS.md  # 三平台支持矩阵与目录约定
   LINUX.md      # Linux 安装与 systemd 说明
   WINDOWS.md    # Windows 安装与计划任务说明
+  SERVICE-PACKS.md  # pack 模型、dev pack 与命令
   PROJECT.md    # 定位、范围、目标用户
   RELEASE.md    # 发布清单
   THIRD_PARTY.md  # 来源与归属
@@ -359,8 +363,12 @@ docs/
 ai_rulec/data/services.yaml   # 内置默认：11 个服务的 known_domains/processes
 ai_rulec/data/agents.yaml     # 内置默认：agent -> service/checks
 ai_rulec/data/sources.yaml    # 内置默认：7 个来源
+ai_rulec/data/packs.yaml      # 内置默认：pack 注册表
+ai_rulec/data/packs/dev.yaml  # 内置默认：dev pack 的 5 个服务
 config/services.yaml          # 本地覆盖（可选，优先于内置）
 config/agents.yaml            # 本地覆盖（可选）
+config/packs.yaml             # 本地覆盖（可选）
+config/packs/dev.yaml         # 本地覆盖（可选）
 sources.yaml                  # 本地覆盖（可选）
 scripts/fetch_sources.sh
 scripts/install.sh           # Linux 安装器（POSIX sh）

@@ -7,7 +7,8 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 - `scripts/fetch_sources.sh`（macOS / Linux）：从 GitHub / raw.githubusercontent.com 拉取规则源和 release 文件。
 - `scripts/install.ps1`（Windows）：同样拉取 5 个仓库（`git clone --depth 1`，需要 Git for Windows）和 9 个单文件（`Invoke-WebRequest`），只是不经过 bash 脚本。
 - `build --probe` / `probe`：对服务域名做 DNS/TLS/HTTP 探测；`--probe-proxy auto`（默认）时会经本机 mixed-port。
-- `health` / `status --health`：对 `config/agents.yaml` 中的端点做请求，并可经本机代理。
+- `health` / `status --health`：对 agents 配置（内置 `ai_rulec/data/agents.yaml`，可被 `config/agents.yaml` 覆盖）中的端点做请求，并可经本机代理。
+- `devprobe`：按 pack 声明请求 GitHub / npm / PyPI / Docker Hub / Hugging Face，GitHub 还会执行本机 `git ls-remote`；`--proxy auto` 时经本机代理。
 - `verify`：调用本机 `mihomo`、`sing-box`、`surge-cli`，不主动上传配置。
 - `ui`：只绑定 `127.0.0.1`（可用 `--port` 换端口），每次启动生成随机 token 并作为 URL 参数打印到终端；token 不写盘，也不对外暴露。
 
@@ -34,7 +35,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 
 - 不收集遥测、不嵌入分析 SDK、不要求登录。
 - 不上传 profile、规则产物或 agent 配置。
-- 不读取 `config/agents.yaml` 之外的凭据；本项目不管理 API key。
+- 不读取 agents 配置之外的凭据；本项目不管理 API key。
 - 不把 `.sources/`、`out*/` 提交到仓库。
 
 ## 第三方

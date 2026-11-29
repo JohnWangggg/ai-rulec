@@ -76,7 +76,7 @@ sudo pacman -S mihomo
 |---|---|
 | 可变状态（最近一次 build、watch 状态、事件） | `~/.local/state/ai-rulec/` |
 | 日志 | `~/.local/state/ai-rulec/log/`（`platforms.log_dir()`） |
-| 配置覆盖 | 工作目录下的 `config/services.yaml`、`config/agents.yaml`、`sources.yaml`（存在时优先于包内默认，不受 XDG 影响） |
+| 配置覆盖 | 工作目录下的 `config/services.yaml`、`config/agents.yaml`、`config/packs.yaml`、`sources.yaml`（存在时优先于包内默认，不受 XDG 影响） |
 | 构建产物 | 仓库内 `out/`、`.sources/`（不随仓库分发） |
 | 客户端配置候选 | `~/.config/mihomo`、`~/.config/clash`、`~/.config/flclash`、`~/.config/clash-verge` 等，以 `ai-rulec discover` 的实际输出为准 |
 
