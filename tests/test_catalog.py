@@ -82,5 +82,102 @@ class OwnerMatchingTests(unittest.TestCase):
         self.assertNotIn("hint_domain_mismatch", catalog["domains"]["chatgpt.com"]["flags"])
 
 
+class SharedApexTests(unittest.TestCase):
+    """Non-brand-suffix hosts: the full host may be curated, the shared
+    apex must never become service traffic."""
+
+    SERVICES = {
+        "anthropic": {
+            "display_name": "Anthropic",
+            "aliases": ["anthropic", "claude"],
+            "known_domains": [
+                "anthropic.com",
+                "anthropic.auth0.com",
+                "servd-anthropic-website.b-cdn.net",
+                "o1158394.ingest.us.sentry.io",
+            ],
+            "known_processes": [],
+        },
+    }
+
+    def test_curated_host_under_shared_apex_escapes_shared_generic(self) -> None:
+        # sentry.io is in SHARED_DOMAINS, so any subdomain is "shared"; but an
+        # org-specific ingest host pinned in known_domains is curated and must
+        # not be flagged shared_generic (which would exclude it from strict
+        # output and re-create the direct-IP telemetry leak).
+        catalog, _ = build_catalog(
+            [_domain("o1158394.ingest.us.sentry.io", None)],
+            self.SERVICES,
+            {},
+        )
+        entry = catalog["domains"]["o1158394.ingest.us.sentry.io"]
+        self.assertIn("shared", entry["flags"])
+        self.assertNotIn("shared_generic", entry["flags"])
+        self.assertEqual(entry["primary_service"], "anthropic")
+
+    def test_shared_apex_itself_stays_generic_even_with_curated_subdomain(self) -> None:
+        catalog, _ = build_catalog(
+            [_domain("auth0.com", None), _domain("anthropic.auth0.com", None)],
+            self.SERVICES,
+            {},
+        )
+        apex = catalog["domains"]["auth0.com"]
+        self.assertIn("shared_generic", apex["flags"])
+        host = catalog["domains"]["anthropic.auth0.com"]
+        self.assertNotIn("shared_generic", host["flags"])
+        # The first label carries the brand, so even without curation this
+        # host was never generic; the apex is the one that matters.
+        self.assertEqual(host["primary_service"], "anthropic")
+
+    def test_uncurated_host_under_shared_apex_is_generic(self) -> None:
+        # cdn.auth0.com is shared auth0 infrastructure, not Anthropic-specific:
+        # no brand in the first label, no curation -> excluded in strict mode.
+        catalog, _ = build_catalog(
+            [_domain("cdn.auth0.com", "anthropic")], self.SERVICES, {}
+        )
+        self.assertIn("shared_generic", catalog["domains"]["cdn.auth0.com"]["flags"])
+
+    def test_known_domains_attribute_hintless_aggregate_entries(self) -> None:
+        # loyalsoldier-style aggregate entries carry no service hint; ownership
+        # must come from the curated known_domains suffix match.
+        catalog, _ = build_catalog(
+            [_domain("servd-anthropic-website.b-cdn.net", None, source="loyalsoldier")],
+            self.SERVICES,
+            {},
+        )
+        entry = catalog["domains"]["servd-anthropic-website.b-cdn.net"]
+        self.assertEqual(entry["primary_service"], "anthropic")
+        self.assertNotIn("unknown_service", entry["flags"])
+
+
+class V2flyAttributeParsingTests(unittest.TestCase):
+    def test_trailing_category_attributes_are_stripped(self) -> None:
+        # v2fly tags telemetry lines like
+        # "full:o33249.ingest.sentry.io @ads @telemetry"; the attributes must
+        # not kill the domain (normalize_domain rejects whitespace).
+        from ai_rulec.sources import parse_rule_string
+
+        rule = parse_rule_string(
+            "full:o33249.ingest.sentry.io @ads @telemetry",
+            "v2fly",
+            "data/openai",
+            1,
+            "openai",
+            None,
+        )
+        self.assertIsNotNone(rule)
+        self.assertEqual(rule.value, "o33249.ingest.sentry.io")
+        self.assertEqual(rule.kind, "domain")
+
+    def test_plain_suffix_with_attribute_is_stripped(self) -> None:
+        from ai_rulec.sources import parse_rule_string
+
+        rule = parse_rule_string(
+            "example.com @telemetry", "v2fly", "data/x", 1, None, None
+        )
+        self.assertIsNotNone(rule)
+        self.assertEqual(rule.value, "example.com")
+
+
 if __name__ == "__main__":
     unittest.main()

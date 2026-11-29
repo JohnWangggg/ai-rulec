@@ -16,6 +16,16 @@ services:
       - openai.com.cdn.cloudflare.net
       - openaiapi-site.azureedge.net
       - openaicom.imgix.net
+      # OpenAI-specific hosts under shared CDN/cloud apexes (v2fly data/openai):
+      # safe as DOMAIN-SUFFIX because the full host stays in the rule.
+      - openaicom-api-bdcpf8c6d2e9atf6.z01.azurefd.net
+      - openaiassets.blob.core.windows.net
+      - openaicomproductionae4b.blob.core.windows.net
+      - production-openaicom-storage.azureedge.net
+      # Org-specific Sentry ingest (o33249 = OpenAI org id; v2fly data/openai
+      # @telemetry, jinx OpenAI.yaml). Not the shared sentry.io apex.
+      - o33249.ingest.sentry.io
+      - o33249.ingest.us.sentry.io
     known_processes: [ChatGPT, ChatGPT.exe, chatgpt, Codex, Codex.exe, codex, codex.exe]
 
   anthropic:
@@ -32,6 +42,26 @@ services:
       - claude.site
       - clau.de
       - claudeusercontent.com
+      # Brand domains from v2fly data/anthropic + jinx Anthropic.yaml.
+      - chatbotclaude.com
+      - claude.app
+      - claude.new
+      - claudeacademy.com
+      - claudepages.dev
+      - claudestudio.com
+      - claudemcpclient.com
+      - claudemcpcontent.com
+      # Anthropic-specific hosts under shared apexes (auth0/Cloudflare/BunnyCDN/
+      # Ghost). Emitted as DOMAIN-SUFFIX of the full host, so the shared apexes
+      # themselves are never pulled in. Evidence: jinx Anthropic.yaml, v2fly
+      # data/anthropic, loyalsoldier proxy.txt.
+      - anthropic.auth0.com
+      - anthropic.com.cdn.cloudflare.net
+      - servd-anthropic-website.b-cdn.net
+      - anthropic-com.ghost.io
+      # Org-specific Sentry ingest (o1158394 = Anthropic org id; v2fly
+      # data/anthropic @telemetry, loyalsoldier proxy.txt).
+      - o1158394.ingest.us.sentry.io
       - modelcontextprotocol.io
       - modelcontextprotocol.com
       - modelcontextprotocol.net

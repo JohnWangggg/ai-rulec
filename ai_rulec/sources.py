@@ -110,7 +110,12 @@ def parse_rule_string(
             kind, value = "domain_suffix", body
 
     if kind in DOMAIN_KINDS:
-        value = normalize_domain(value)
+        # v2fly lines may carry trailing category attributes
+        # ("full:o33249.ingest.sentry.io @ads @telemetry"). Domains never
+        # contain whitespace, so the first token is the whole domain;
+        # without this the line is silently dropped by normalize_domain.
+        head = value.split()
+        value = normalize_domain(head[0] if head else "")
         if not value:
             return None
     elif kind == "domain_keyword":

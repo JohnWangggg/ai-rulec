@@ -15,6 +15,7 @@ from . import __version__, defaults, paths
 from . import service as service_backend
 from .catalog import build_catalog
 from .emit import emit_all
+from .consistency import audit_consistency, load_services
 from .health import (
     check_agents,
     diagnose,
@@ -927,7 +928,85 @@ def _status(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _render_consistency(report: dict[str, Any]) -> None:
+    baseline = report.get("baseline") or {}
+    geo = baseline.get("geo") or {}
+    print(f"proxy:   {report.get('proxy') or 'direct'}")
+    if baseline.get("ip"):
+        where = f"{geo.get('country', '?')} {geo.get('timezone', '')}".strip()
+        print(f"baseline: {baseline['ip']}  ({where})")
+    else:
+        print(f"baseline: unknown ({baseline.get('error') or 'no answer'})")
+    print(f"{'CHECK':<10} {'STATUS':<8} DETAIL")
+    for name, check in (report.get("checks") or {}).items():
+        status = check.get("status", "unknown")
+        if name == "exit":
+            divergent = [
+                f"{item['service']}({item.get('reason')})"
+                for item in check.get("services", [])
+                if item.get("status") == "fail"
+            ]
+            detail = "; ".join(divergent) if divergent else "exits agree per service"
+        elif name == "ipv6":
+            detail = check.get("note") or "-"
+        elif name == "dns":
+            detail = (
+                f"resolver {check.get('resolver_ip')} in {check.get('resolver_country')}"
+                f" vs exit {check.get('exit_country')}"
+                if check.get("resolver_ip") and check.get("resolver_country")
+                else check.get("error") or "unknown"
+            )
+        else:
+            detail = (
+                f"local {check.get('local_offset')}s vs exit {check.get('exit_offset')}s"
+                f" ({check.get('exit_timezone')})"
+                if check.get("exit_offset") is not None
+                else check.get("error") or "unknown"
+            )
+        print(f"{name:<10} {status:<8} {detail}")
+    summary = report.get("summary") or {}
+    print(
+        f"summary: {summary.get('ok', 0)} ok, {summary.get('warning', 0)} warning, "
+        f"{summary.get('fail', 0)} fail, {summary.get('unknown', 0)} unknown"
+    )
+
+
+def _health_consistency(args: argparse.Namespace) -> int:
+    try:
+        services = load_services(defaults.resolve("services", getattr(args, "services", None)))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise SystemExit(f"health: {exc}") from exc
+    if args.proxy == "direct":
+        proxy_url = None
+    elif args.proxy == "auto":
+        proxy_url = resolve_proxy_url()
+    else:
+        proxy_url = args.proxy
+    raw = str(args.consistency or "all")
+    checks = None if raw in ("", "all") else [part.strip() for part in raw.split(",") if part.strip()]
+    try:
+        report = audit_consistency(
+            services,
+            proxy_url=proxy_url,
+            timeout=min(float(args.timeout), 4.0),
+            # The trace fan-out is one probe per catalog domain; the agent
+            # sweep's default of 6 workers would serialize ~100 probes into
+            # half a minute of waiting on blackholed hosts.
+            workers=max(int(args.workers), 16),
+            checks=checks,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"health: {exc}") from exc
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        _render_consistency(report)
+    return 0 if report["ok"] else 1
+
+
 def _health(args: argparse.Namespace) -> int:
+    if getattr(args, "consistency", None) is not None:
+        return _health_consistency(args)
     try:
         agents = load_agents(defaults.resolve("agents", args.agents))
     except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -1495,6 +1574,18 @@ def main(argv: list[str] | None = None) -> int:
         help="only check the named agent; repeatable",
     )
     health.add_argument("--list", action="store_true", help="list configured agents")
+    health.add_argument(
+        "--consistency",
+        nargs="?",
+        const="all",
+        default=None,
+        help="run exit/ipv6/dns/timezone consistency audit; optionally comma-list checks",
+    )
+    health.add_argument(
+        "--services",
+        default=None,
+        help="services catalog for --consistency (default: bundled/override)",
+    )
     health.add_argument("--json", action="store_true")
     health.set_defaults(func=_health)
 

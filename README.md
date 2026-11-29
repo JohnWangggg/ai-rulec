@@ -144,7 +144,7 @@ ai-rulec service uninstall              # 停止并移除
 | `surge` | 把 AI 组/规则补丁进现有 Surge profile，`surge-cli --check` 通过后才原子写 | `--dry-run`、`--rules-last`、`--no-backup` |
 | `singbox` | 把 AI selector/rule-set 补丁进现有 sing-box/Hiddify config | `--dry-run`、`--map`、`--absolute-paths`、`--no-backup` |
 | `singbox-watch` | 订阅刷新后自动重打 Hiddify/sing-box 补丁 | `--once`、`--dry-run`、`--force`、`--interval` |
-| `health` | 检查 Antigravity/Muse/Claude Code/Codex 等 agent 的 HTTP 端点与本地 CLI | `--proxy auto\|direct\|URL`、`--compare`、`--agent` |
+| `health` | 检查 agent 端点与本地 CLI；`--consistency` 做出口/IPv6/DNS/时区一致性审计 | `--proxy auto\|direct\|URL`、`--compare`、`--agent`、`--consistency` |
 | `devprobe` | 按 pack 声明探测服务端点（GitHub/npm/PyPI/Docker/HF） | `--pack dev`、`--service`、`--proxy` |
 | `service` | 注册/查询/移除后台 watch（launchd / systemd user / 计划任务） | `--dry-run`、`--json`、`--interval` |
 | `ui` | 本地 Web 控制台，loopback + 一次性 token | `--port`、`--no-open` |
@@ -296,6 +296,22 @@ python3 -m ai_rulec health --compare   # 同时跑代理/直连，区分 proxy �
 
 状态：`ok` / `degraded`（可选检查失败）/ `down`（必选检查失败）/ `skipped`（客户端未运行或可选二进制未安装）。它证明端点可达和本地 CLI 存在，不等价于完整 agent 功能测试。
 
+### 一致性审计（`--consistency`）
+
+连通性回答「通不通」，一致性回答「服务端看到的你是不是自相矛盾」——2026 年封号潮的社区共识是矛盾信号（同会话多个来源 IP、IPv6/DNS 泄漏、时区错位）比「IP 不纯净」更危险。`health --consistency` 做四项审计：
+
+```bash
+python3 -m ai_rulec health --consistency            # 全部四项
+python3 -m ai_rulec health --consistency exit,dns   # 子集
+```
+
+- **exit**：对每个服务的多个 `known_domains` 抓 Cloudflare `/cdn-cgi/trace`，比较 `ip=`——同一服务出现多个出口 IP，说明有域名漏出分流走了直连，会点名偏离的域名；单 IP 但与基准出口不符也会报告。非 Cloudflare 域名跳过，不误判。
+- **ipv6**：`api.ipify.org` vs `api6.ipify.org` 双探；v6 存在且与 v4 出口不同国家 = 泄漏。v6 不可达不算泄漏（明确报告「无 v6」）。
+- **dns**：`edns.ip-api.com` 取 DNS 解析器位置，与出口国家不一致 = 泄漏（warning 级，DoH/代理内 DNS 可能假阳性）。
+- **timezone**：系统时区偏移 vs 出口 IP 时区，不匹配 = warning（这不是代理能解决的问题，永不为 fail）。
+
+退出码：任一 fail 为 1，warning/unknown 不算 fail；`--json` 结构化输出。原理与域名取舍见 [docs/SIGNAL-CONSISTENCY.md](docs/SIGNAL-CONSISTENCY.md)。
+
 `status` 可直接带健康检查，一条命令看全链路：
 
 ```bash
@@ -360,6 +376,7 @@ docs/
   THIRD_PARTY.md  # 来源与归属
   LICENSE-ASSESSMENT.md  # 许可证策略
   AUDIT.md      # 内部审查与整改记录
+  SIGNAL-CONSISTENCY.md  # 信号一致性原理与域名取舍
   TRADEMARKS.md  # 商标声明
 ai_rulec/data/services.yaml   # 内置默认：11 个服务的 known_domains/processes
 ai_rulec/data/agents.yaml     # 内置默认：agent -> service/checks
@@ -398,6 +415,7 @@ tests/test_packs.py          # service pack 注册表与构建
 tests/test_devprobe.py       # dev pack 探针
 tests/test_jsformat.py       # FlClash 覆写脚本输出
 tests/test_sources_filter.py # redistributable 来源过滤
+tests/test_consistency.py    # 一致性审计（mock 全离线）
 tests/test_check_secrets.py  # 敏感信息扫描器自身的回归
 ```
 

@@ -92,6 +92,12 @@ def build_catalog(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     aliases = _alias_map(services)
     known = _known_domains(services)
+    # Domains a curator explicitly pinned to a service. A curated host under a
+    # shared apex ("o1158394.ingest.us.sentry.io") is service-specific even
+    # though its first label carries no brand, so it escapes shared_generic.
+    # The shared apexes themselves ("sentry.io") are never curated, so they
+    # keep the flag and stay out of strict output.
+    curated = {domain for domain, _key in known}
     process_map = _process_map(services)
 
     domains: dict[str, dict[str, Any]] = {}
@@ -249,7 +255,7 @@ def build_catalog(
             entry["flags"].add("shared")
         if is_shared_apex(domain):
             entry["flags"].add("shared_apex")
-        if "shared" in entry["flags"]:
+        if "shared" in entry["flags"] and domain not in curated:
             first = domain.split(".")[0].lower()
             if not any(
                 first == alias

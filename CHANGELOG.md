@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.21.0] - 2026-11-29
+
+`health --consistency` 一致性审计：回答的不是「通不通」，而是「服务端看到的你是不是自相矛盾」。服务目录补齐认证/遥测/CDN 链路域。
+
+### Added
+
+- **`health --consistency [子集]`**：四项一致性审计，针对 2026 封号潮社区公认的「信号矛盾」风险。
+  - **exit**：对每个服务的多个 `known_domains` 抓 Cloudflare `/cdn-cgi/trace` 比对 `ip=`——同服务出现多个出口即有域名漏出分流，点名偏离域名；非 Cloudflare 域名跳过不误判。
+  - **ipv6**：v4/v6 双探，v6 出口与 v4 不同国家 = 泄漏；v6 不可达明确报告「无 v6」而非误判。
+  - **dns**：`edns.ip-api.com` 取解析器位置与出口国家比对（warning 级，DoH 可能假阳性）。
+  - **timezone**：系统时区 vs 出口时区（warning 级，代理解决不了的问题永不为 fail）。
+  - `--json` 结构化输出；fail 退出码 1，warning/unknown 不算。原理见 `docs/SIGNAL-CONSISTENCY.md`。
+- **anthropic 服务补 13 个域**：`anthropic.auth0.com`（auth0 子域，后缀匹配不拖入 auth0.com apex）、`anthropic.com.cdn.cloudflare.net`、`servd-anthropic-website.b-cdn.net`、`claudemcpclient.com`/`claudemcpcontent.com`（MCP）、`chatbotclaude.com`、`claude.app`、`claude.new` 等品牌域、org 专属遥测 `o1158394.ingest.us.sentry.io`。
+- **openai 服务补 6 个域**：org 专属 `o33249.ingest.(us.)?sentry.io`、Azure 链路 `openaicom-api-*.z01.azurefd.net`、`openaiassets.blob.core.windows.net` 等。
+- catalog curated 逃生舱：显式列入 `known_domains` 的主机不再被 `shared_generic` 误杀（apex 本身仍排除，auth0.com/sentry.io 不会被拖入）。
+- `docs/SIGNAL-CONSISTENCY.md`：信号一致性原理、非品牌 apex 陷阱表、withpersona/datadog/statsig 等共享基础设施不加的原因。
+- `tests/test_consistency.py` 17 个离线 mock 测试；`tests/test_catalog.py` 新增 6 个归属/排除回归。
+
+### Fixed
+
+- **v2fly 遥测条目静默丢失**：`parse_rule_string` 遇到行尾 `@telemetry`/`@ads` 属性时因空格拒收整行，上游遥测域全部流失；现在域名类规则剥离行尾属性再解析。
+
+### Verification
+
+- 一致性审计在本机真实环境检出真阳性：anthropic 部分域名出口偏离同服务其他域名（代理池化轮换的真实信号），timezone 的 +8h/-8h 错位正确触发 warning。
+- 全套单元测试 247 个通过。
+
 ## [0.20.0] - 2026-11-29
 
 dev pack 扩到 12 个开发者出口；Linux 安装链路在 systemd 容器内完整跑通；Windows 安装器在真实 PowerShell 中验证。
