@@ -390,7 +390,7 @@ def check_agent(
         status = "ok"
         reason = None
 
-    return {
+    report = {
         "name": agent["name"],
         "display_name": agent.get("display_name", agent["name"]),
         "service": agent.get("service"),
@@ -409,6 +409,10 @@ def check_agent(
         },
         "checked_at": _now(),
     }
+    behavior = agent.get("proxy_behavior")
+    if isinstance(behavior, dict):
+        report["proxy_behavior"] = behavior
+    return report
 
 
 def check_agents(

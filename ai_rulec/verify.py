@@ -7,8 +7,9 @@ from typing import Any
 
 import yaml
 
-from . import platforms
+from . import defaults, platforms
 from .formats import SURGE_PREFIXES
+from .packs import load_registry
 from .paths import mihomo_binary
 from .surge import find_surge_cli
 
@@ -22,6 +23,88 @@ ALLOWED_PREFIXES = (
     "IP-CIDR6,",
     "URL-REGEX,",
 )
+
+
+# Auto-switching group types. AI/Dev traffic is long-lived streaming over a
+# pinned connection: when the group re-selects a node mid-session the exit IP
+# changes, which breaks the stream and looks like account sharing to the
+# service's risk control. These groups must stay `select`/`selector` so the
+# user pins one node manually.
+MIHOMO_AUTO_SWITCH_TYPES = ("url-test", "fallback", "load-balance")
+SINGBOX_AUTO_SWITCH_TYPES = ("urltest",)
+
+# What a group *points at* (e.g. `apply --map` routing AI-openai into a
+# subscription's own url-test group) is only visible in the client's merged
+# profile — the artifacts here cannot see the referenced target's type, so
+# that case is out of scope for verify and must be reviewed in the client UI.
+
+
+def _pack_prefixes() -> tuple[str, ...]:
+    try:
+        registry = load_registry(defaults.resolve("packs"))
+    except Exception:
+        return ("AI", "DEV")
+    prefixes = sorted(
+        {
+            str(pack.get("prefix"))
+            for pack in registry.values()
+            if isinstance(pack, dict) and pack.get("prefix")
+        }
+    )
+    return tuple(prefixes) or ("AI", "DEV")
+
+
+def _is_pack_group(name: str, prefixes: tuple[str, ...]) -> bool:
+    return name in prefixes or any(
+        name.startswith(f"{prefix}-") for prefix in prefixes
+    )
+
+
+def _check_mihomo_group_types(
+    document: Any,
+    source: str,
+    warnings: list[str],
+    findings: list[str],
+    prefixes: tuple[str, ...],
+) -> None:
+    if not isinstance(document, dict):
+        return
+    for group in document.get("proxy-groups") or []:
+        if not isinstance(group, dict):
+            continue
+        name = str(group.get("name", ""))
+        group_type = str(group.get("type", ""))
+        if _is_pack_group(name, prefixes) and group_type in MIHOMO_AUTO_SWITCH_TYPES:
+            findings.append(f"{source}:{name}")
+            warnings.append(
+                f"{source}: proxy-group {name} is type {group_type}: "
+                "auto-switching groups can change the exit IP mid-session, "
+                "breaking AI/Dev streaming responses and tripping service "
+                "risk control; pin a node manually with type select instead"
+            )
+
+
+def _check_singbox_outbound_types(
+    document: Any,
+    warnings: list[str],
+    findings: list[str],
+    prefixes: tuple[str, ...],
+) -> None:
+    if not isinstance(document, dict):
+        return
+    for outbound in document.get("outbounds") or []:
+        if not isinstance(outbound, dict):
+            continue
+        tag = str(outbound.get("tag", ""))
+        outbound_type = str(outbound.get("type", ""))
+        if _is_pack_group(tag, prefixes) and outbound_type in SINGBOX_AUTO_SWITCH_TYPES:
+            findings.append(f"singbox/config.json:{tag}")
+            warnings.append(
+                f"singbox/config.json: outbound {tag} is type urltest: "
+                "auto-switching outbounds can change the exit IP mid-session, "
+                "breaking AI/Dev streaming responses and tripping service "
+                "risk control; pin a node manually with type selector instead"
+            )
 
 
 def _load_yaml(path: str) -> Any:
@@ -42,7 +125,12 @@ def _lock_formats(outdir: str) -> list[str]:
     return ["mihomo"]
 
 
-def _verify_singbox(outdir: str, errors: list[str], checks: dict[str, Any]) -> None:
+def _verify_singbox(
+    outdir: str,
+    errors: list[str],
+    warnings: list[str],
+    checks: dict[str, Any],
+) -> None:
     rules_dir = os.path.join(outdir, "singbox", "AI-Rules")
     config_path = os.path.join(outdir, "singbox", "config.json")
     if not os.path.isdir(rules_dir):
@@ -76,6 +164,16 @@ def _verify_singbox(outdir: str, errors: list[str], checks: dict[str, Any]) -> N
     if not os.path.exists(config_path):
         errors.append("missing singbox/config.json")
         return
+    findings = checks.setdefault("dangerous_exit_groups", [])
+    try:
+        with open(config_path, encoding="utf-8") as fh:
+            config_doc = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        config_doc = None
+    if config_doc is not None:
+        _check_singbox_outbound_types(
+            config_doc, warnings, findings, _pack_prefixes()
+        )
     binary = platforms.which_exe("sing-box")
     if not binary:
         checks["singbox"] = {"status": "skipped", "reason": "sing-box not found"}
@@ -361,7 +459,7 @@ def verify_outputs(
     formats = _lock_formats(outdir)
     checks["formats"] = formats
     if "sing-box" in formats:
-        _verify_singbox(outdir, errors, checks)
+        _verify_singbox(outdir, errors, warnings, checks)
     if "surge" in formats:
         _verify_surge(outdir, errors, checks)
     if "tower" in formats:
@@ -381,13 +479,21 @@ def verify_outputs(
             errors.append(f"mihomo-meta.yaml: {exc}")
             meta = {}
 
+    config_doc: Any = None
     if not os.path.exists(config_path):
         errors.append("missing mihomo-config.yaml")
     else:
         try:
-            _load_yaml(config_path)
+            config_doc = _load_yaml(config_path)
         except yaml.YAMLError as exc:
             errors.append(f"mihomo-config.yaml: {exc}")
+
+    prefixes = _pack_prefixes()
+    findings = checks.setdefault("dangerous_exit_groups", [])
+    _check_mihomo_group_types(meta, "mihomo-meta.yaml", warnings, findings, prefixes)
+    _check_mihomo_group_types(
+        config_doc, "mihomo-config.yaml", warnings, findings, prefixes
+    )
 
     providers = meta.get("rule-providers", {}) if isinstance(meta, dict) else {}
     checks["provider_count"] = len(providers)

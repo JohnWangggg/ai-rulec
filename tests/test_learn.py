@@ -1,0 +1,377 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import tempfile
+import threading
+import unittest
+import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+from ai_rulec import cli
+from ai_rulec import watch as watch_module
+from ai_rulec.learn import (
+    LEARNED_FILE,
+    analyze_connections,
+    discover_controller,
+    fetch_connections,
+    read_suggestions,
+    sample_connections,
+)
+from ai_rulec.watch import reconcile_once
+
+
+SERVICES = {
+    "anthropic": {
+        "aliases": ["anthropic", "claude"],
+        "known_domains": ["claude.ai", "o1158394.ingest.us.sentry.io"],
+    },
+    "openai": {
+        "aliases": ["openai", "chatgpt"],
+        "known_domains": ["openai.com"],
+    },
+    "meta": {
+        "aliases": ["meta", "mcp"],
+        "known_domains": ["meta.ai"],
+    },
+}
+
+
+def write_config(root: Path, extra: dict | None = None) -> Path:
+    payload = {"mixed-port": 65001}
+    payload.update(extra or {})
+    config = root / "config.yaml"
+    config.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return config
+
+
+def payload_for(host: str, chains: list[str] | None = None, rule: str = "") -> dict:
+    return {
+        "connections": [
+            {
+                "id": "1",
+                "metadata": {"host": host, "destinationIP": "203.0.113.10"},
+                "chains": chains if chains is not None else ["DIRECT"],
+                "rule": rule,
+            }
+        ]
+    }
+
+
+class ControllerDiscoveryTests(unittest.TestCase):
+    def test_discovers_loopback_controller_and_secret(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = write_config(
+                Path(tmp),
+                {"external-controller": ":9090", "secret": "test-secret"},
+            )
+            found = discover_controller(config)
+        self.assertTrue(found["configured"])
+        self.assertTrue(found["supported"])
+        self.assertEqual(found["url"], "http://127.0.0.1:9090")
+        self.assertEqual(found["secret"], "test-secret")
+
+    def test_missing_controller_is_a_report_not_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config = write_config(Path(tmp), {"external-controller": ""})
+            found = discover_controller(config)
+        self.assertFalse(found["configured"])
+        self.assertIn("not configured", found["reason"])
+
+
+class AnalyzeConnectionsTests(unittest.TestCase):
+    def test_brand_hit_fallback_and_coverage_classification(self) -> None:
+        payload = {
+            "connections": [
+                {
+                    "metadata": {"host": "cdn-claude-edge.example.com"},
+                    "chains": ["DIRECT"],
+                    "rule": "",
+                },
+                {
+                    "metadata": {"host": "assets.openai-dev.net"},
+                    "chains": ["PROXY"],
+                    "rule": "Match()",
+                },
+                {
+                    "metadata": {"host": "websocket.claude.ai"},
+                    "chains": ["DIRECT"],
+                    "rule": "",
+                },
+                {
+                    "metadata": {"host": "api-claude.example.com"},
+                    "chains": ["proxy-node", "AI-anthropic"],
+                    "rule": "DomainSuffix",
+                },
+                {
+                    "metadata": {"host": "example.org"},
+                    "chains": ["DIRECT"],
+                    "rule": "",
+                },
+                {"metadata": {"destinationIP": "192.0.2.1"}, "chains": ["DIRECT"]},
+            ]
+        }
+        observations, stats = analyze_connections(payload, SERVICES)
+        self.assertEqual(sorted(observations), ["assets.openai-dev.net", "cdn-claude-edge.example.com"])
+        self.assertEqual(observations["cdn-claude-edge.example.com"]["services"], {"anthropic"})
+        self.assertEqual(observations["assets.openai-dev.net"]["services"], {"openai"})
+        self.assertEqual(stats["covered_domain"], 1)
+        self.assertEqual(stats["covered_chain"], 1)
+        self.assertEqual(stats["fallback"], 4)
+        self.assertEqual(stats["candidates"], 2)
+
+    def test_short_aliases_require_a_token_boundary(self) -> None:
+        noisy, _ = analyze_connections(payload_for("metadata.example.com"), SERVICES)
+        exact, _ = analyze_connections(payload_for("meta.example.com"), SERVICES)
+        self.assertEqual(noisy, {})
+        self.assertEqual(list(exact), ["meta.example.com"])
+
+    def test_known_curated_telemetry_host_is_not_a_false_positive(self) -> None:
+        observations, stats = analyze_connections(
+            payload_for("o1158394.ingest.us.sentry.io"), SERVICES
+        )
+        self.assertEqual(observations, {})
+        self.assertEqual(stats["covered_domain"], 1)
+
+
+class ConnectionsHandler(BaseHTTPRequestHandler):
+    authorization: str | None = None
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib hook
+        type(self).authorization = self.headers.get("Authorization")
+        body = json.dumps({"connections": []}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args) -> None:  # silence test server
+        return
+
+
+class FetchConnectionsTests(unittest.TestCase):
+    def test_fetch_connections_uses_bearer_secret(self) -> None:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), ConnectionsHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            payload = fetch_connections(base, secret="test-secret", timeout=2.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+        self.assertEqual(payload, {"connections": []})
+        self.assertEqual(ConnectionsHandler.authorization, "Bearer test-secret")
+
+
+class SampleAggregationTests(unittest.TestCase):
+    def test_samples_aggregate_once_per_poll_and_write_stable_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = write_config(
+                root, {"external-controller": "127.0.0.1:9090", "secret": "test-secret"}
+            )
+            state = root / "watch-state.json"
+            output = root / LEARNED_FILE
+
+            def fake_fetch(url: str, *, secret: str | None = None, timeout: float = 1.5) -> dict:
+                self.assertEqual(url, "http://127.0.0.1:9090")
+                self.assertEqual(secret, "test-secret")
+                # Two simultaneous sockets for one host still count as one
+                # sighting in this polling sample.
+                return {"connections": payload_for("api-claude-cdn.example.com")["connections"] * 2}
+
+            first = sample_connections(
+                config,
+                state_path=state,
+                out_path=output,
+                services=SERVICES,
+                fetcher=fake_fetch,
+            )
+            second = sample_connections(
+                config,
+                state_path=state,
+                out_path=output,
+                services=SERVICES,
+                fetcher=fake_fetch,
+            )
+
+            self.assertTrue(first["available"])
+            self.assertTrue(second["available"])
+            self.assertEqual(first["summary"]["new_candidates"], 1)
+            self.assertEqual(second["summary"]["new_candidates"], 0)
+            self.assertEqual(second["summary"]["samples"], 2)
+            self.assertEqual(second["summary"]["candidates"], 1)
+            candidate = second["candidates"][0]
+            self.assertEqual(candidate["domain"], "api-claude-cdn.example.com")
+            self.assertEqual(candidate["apex"], "example.com")
+            self.assertEqual(candidate["services"], ["anthropic"])
+            self.assertEqual(candidate["count"], 2)
+            self.assertTrue(candidate["first_seen"])
+            self.assertTrue(candidate["last_seen"])
+            self.assertEqual(candidate["sample_chains"], [["DIRECT"]])
+
+            on_disk = read_suggestions(output)
+            self.assertIsNotNone(on_disk)
+            assert on_disk is not None
+            self.assertEqual(
+                sorted(on_disk),
+                [
+                    "available",
+                    "candidates",
+                    "config",
+                    "configured",
+                    "controller",
+                    "generated_at",
+                    "reason",
+                    "summary",
+                    "version",
+                ],
+            )
+            self.assertNotIn("test-secret", output.read_text(encoding="utf-8"))
+            self.assertNotIn("test-secret", state.read_text(encoding="utf-8"))
+
+    def test_controller_failure_degrades_without_raise(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = write_config(root, {"external-controller": "127.0.0.1:9090"})
+            state = root / "watch-state.json"
+
+            def broken(url: str, *, secret: str | None = None, timeout: float = 1.5) -> dict:
+                raise urllib.error.URLError("connection refused")
+
+            report = sample_connections(
+                config,
+                state_path=state,
+                out_path=root / LEARNED_FILE,
+                services=SERVICES,
+                fetcher=broken,
+            )
+            self.assertFalse(report["available"])
+            self.assertIn("unavailable", report["reason"])
+            self.assertEqual(report["summary"]["candidates"], 0)
+            stored = json.loads(state.read_text(encoding="utf-8"))
+            self.assertIn("unavailable", stored["learn"]["last_error"])
+            # The common never-configured/unavailable case must not create noise
+            # in out/ before there is anything useful to review.
+            self.assertFalse((root / LEARNED_FILE).exists())
+
+    def test_no_controller_is_graceful(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = write_config(root, {"external-controller": ""})
+            report = sample_connections(
+                config,
+                state_path=root / "state.json",
+                out_path=root / LEARNED_FILE,
+                services=SERVICES,
+                fetcher=lambda *args, **kwargs: self.fail("fetch should not run"),
+            )
+            self.assertFalse(report["available"])
+            self.assertFalse(report["configured"])
+            self.assertIn("not configured", report["reason"])
+
+
+class LearnCliTests(unittest.TestCase):
+    def test_learn_json_output_is_the_stable_file_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = {
+                "version": 1,
+                "generated_at": "2026-01-01T00:00:00+0000",
+                "config": None,
+                "controller": "http://127.0.0.1:9090",
+                "configured": True,
+                "available": True,
+                "reason": None,
+                "summary": {"candidates": 1, "samples": 2},
+                "candidates": [
+                    {
+                        "domain": "cdn-claude.example.com",
+                        "apex": "cdn-claude.example.com",
+                        "services": ["anthropic"],
+                        "matches": ["claude"],
+                        "count": 2,
+                        "first_seen": "2026-01-01T00:00:00+0000",
+                        "last_seen": "2026-01-01T00:01:00+0000",
+                        "sample_chains": [["DIRECT"]],
+                        "sample_rules": [],
+                    }
+                ],
+            }
+            (root / LEARNED_FILE).write_text(json.dumps(report), encoding="utf-8")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = cli.main(["learn", "--out", str(root), "--json"])
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(stdout.getvalue()), report)
+
+    def test_missing_suggestions_file_is_graceful(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = cli.main(["learn", "--out", tmp, "--json"])
+            self.assertEqual(code, 1)
+            report = json.loads(stdout.getvalue())
+            self.assertFalse(report["available"])
+            self.assertEqual(report["candidates"], [])
+
+
+class WatchLearningIntegrationTests(unittest.TestCase):
+    def test_reconcile_once_records_compact_learning_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root / "profiles" / "demo.yaml"
+            profile.parent.mkdir()
+            profile.write_text(
+                yaml.safe_dump({"proxies": [], "proxy-groups": [], "rules": []}),
+                encoding="utf-8",
+            )
+            write_config(root)
+            learned_report = {
+                "available": False,
+                "configured": False,
+                "controller": None,
+                "reason": "external-controller is not configured",
+                "summary": {"candidates": 0, "new_candidates": 0, "samples": 0},
+                "path": str(root / LEARNED_FILE),
+            }
+            with mock.patch.object(
+                watch_module, "_learn_sample", return_value=learned_report
+            ) as sample:
+                result = reconcile_once(
+                    str(profile),
+                    reapply=False,
+                    settle=0,
+                    state_path=str(root / "watch.json"),
+                )
+            self.assertTrue(sample.called)
+            self.assertEqual(result["learn"]["candidates"], 0)
+            self.assertFalse(result["learn"]["available"])
+
+    def test_watch_once_human_output_includes_learned_count(self) -> None:
+        canned = {
+            "profile": "/tmp/p.yaml",
+            "config": "/tmp/config.yaml",
+            "action": "cache_ok",
+            "ok": True,
+            "cache": {"summary": {"ok": 1, "managed": 1}},
+            "learn": {"candidates": 2, "available": True},
+        }
+        output = io.StringIO()
+        with mock.patch.object(cli, "watch_config", return_value=canned):
+            with contextlib.redirect_stdout(output):
+                code = cli.main(["watch", "/tmp/p.yaml", "--once"])
+        self.assertEqual(code, 0)
+        self.assertIn("learned: 2 candidates", output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

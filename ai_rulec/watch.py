@@ -27,9 +27,13 @@ from typing import Any, Iterator
 import yaml
 
 from . import defaults
+from . import paths
 from . import platforms
 from .health import check_agents as _check_agents
 from .health import load_agents as _load_agents
+from .learn import LEARNED_FILE
+from .learn import compact_report as _compact_learn_report
+from .learn import sample_connections as _learn_sample
 from .profile import (
     _runtime_config,
     _sha256,
@@ -328,6 +332,9 @@ def reconcile_once(
     agents_interval: float = 300.0,
     agents_timeout: float = 6.0,
     interval: float = DEFAULT_INTERVAL,
+    learn_domains: bool = True,
+    learn_timeout: float = 1.5,
+    learn_out: str | None = None,
 ) -> dict[str, Any]:
     """Check one profile/config pair and record liveness for this cycle."""
     result = _reconcile_once(
@@ -348,6 +355,46 @@ def reconcile_once(
         agents_interval=agents_interval,
         agents_timeout=agents_timeout,
     )
+    if learn_domains:
+        if learn_out:
+            out_dir = Path(learn_out).expanduser()
+        elif meta_path:
+            out_dir = Path(meta_path).expanduser().resolve().parent
+        else:
+            out_dir = paths.resolve_out()
+        try:
+            learned = _learn_sample(
+                result.get("config"),
+                state_path=result.get("state"),
+                out_path=out_dir / LEARNED_FILE,
+                timeout=learn_timeout,
+                dry_run=dry_run,
+            )
+            result["learn"] = _compact_learn_report(learned)
+            if learned.get("output_error"):
+                result.setdefault("warnings", []).append(
+                    f"learn output: {learned['output_error']}"
+                )
+            if learned.get("state_error"):
+                result.setdefault("warnings", []).append(
+                    f"learn state: {learned['state_error']}"
+                )
+        except Exception as exc:  # noqa: BLE001 - learning is advisory, never fatal
+            result["learn"] = {
+                "available": False,
+                "configured": False,
+                "controller": None,
+                "candidates": 0,
+                "new_candidates": 0,
+                "samples": 0,
+                "path": str(out_dir / LEARNED_FILE),
+                "reason": f"{type(exc).__name__}: {exc}",
+                "output_error": None,
+                "state_error": None,
+            }
+            result.setdefault("warnings", []).append(
+                f"domain learning skipped: {type(exc).__name__}: {exc}"
+            )
     return _record_seen(result, interval)
 
 
@@ -611,6 +658,8 @@ def watch(
     check_agent_health: bool = False,
     agents_interval: float = 300.0,
     agents_timeout: float = 6.0,
+    learn_domains: bool = True,
+    learn_timeout: float = 1.5,
 ) -> dict[str, Any] | None:
     """Reconcile once, or poll forever.  Returns the first result when once.
 
@@ -664,6 +713,8 @@ def watch(
                         agents_interval=agents_interval,
                         agents_timeout=agents_timeout,
                         interval=interval,
+                        learn_domains=learn_domains,
+                        learn_timeout=learn_timeout,
                     )
                 except (OSError, ValueError, yaml.YAMLError) as exc:
                     result = {
@@ -719,6 +770,10 @@ def _format_result(result: dict[str, Any]) -> str:
         bits.append("agents=skipped")
     elif health.get("error"):
         bits.append("agents=error")
+    learn = result.get("learn") or {}
+    learned_count = int(learn.get("candidates") or 0)
+    if learned_count:
+        bits.append(f"learned={learned_count}")
     if result.get("restart_required"):
         bits.append("restart=required")
     if result.get("errors"):

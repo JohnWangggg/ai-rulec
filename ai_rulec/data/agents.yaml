@@ -4,6 +4,15 @@ agents:
     aliases: [agy, antigravity]
     service: gemini
     process_names: [agy, Antigravity, Antigravity.exe]
+    proxy_behavior:
+      # Sources: https://antigravity.google/docs/settings.md (sandboxProxy is
+      # sandbox-terminal only), VS Code-inherited http.proxy field per
+      # community reports (proxys.io blog, antigravitylab.net).
+      env_vars: [HTTPS_PROXY, HTTP_PROXY, NO_PROXY]
+      socks5: null  # unknown
+      config_file: settings.json (http.proxy)
+      read_timing: startup
+      notes: IDE 界面层走 VS Code 式 http.proxy 设置，agent 语言服务进程读环境变量，两处都要配；登录走系统浏览器。CLI 的 sandboxProxy 只管沙箱内终端命令，不管模型流量。socks5 未核实。
     checks:
       - id: web
         type: http
@@ -32,6 +41,14 @@ agents:
     aliases: [muse, meta-ai]
     service: meta
     process_names: [muse, muse.exe, Muse]
+    proxy_behavior:
+      # No public documentation of a Meta Muse CLI proxy behavior could be
+      # found; everything below is deliberately unknown.
+      env_vars: null  # unknown
+      socks5: null  # unknown
+      config_file: null  # unknown
+      read_timing: unknown
+      notes: 未找到公开文档或源码可核实其代理行为，全部标 unknown。
     checks:
       - id: web
         type: http
@@ -59,6 +76,15 @@ agents:
     aliases: [claude, claude-code]
     service: anthropic
     process_names: [claude, Claude, claude.exe]
+    proxy_behavior:
+      # Sources: https://code.claude.com/docs/en/network-config (official),
+      # https://code.claude.com/docs/en/env-vars (settings.json env block),
+      # anthropics/claude-code#3387 (crash on socks5 URL).
+      env_vars: [HTTPS_PROXY, HTTP_PROXY, NO_PROXY]
+      socks5: false
+      config_file: ~/.claude/settings.json
+      read_timing: startup
+      notes: 大小写变量都读，优先级 https_proxy > HTTPS_PROXY > http_proxy > HTTP_PROXY；不支持 socks5（写了会崩溃）；忽略 ALL_PROXY；变量也可写进 settings.json 的 env 块；启动时读一次，改完要重启。
     checks:
       - id: api
         type: http
@@ -81,6 +107,15 @@ agents:
     aliases: [codex, openai-codex]
     service: openai
     process_names: [codex, Codex, codex.exe]
+    proxy_behavior:
+      # Sources: openai/codex source + openai/codex#38885 (.env loaded at
+      # startup; stale proxy there causes os error 61), openai/codex#20844
+      # and #16360 (socks5 trouble reports).
+      env_vars: [HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, NO_PROXY]
+      socks5: false
+      config_file: ~/.codex/.env
+      read_timing: startup
+      notes: HTTPS_PROXY 为主，未设时回退 ALL_PROXY；大小写都读且大写优先。socks5 行为不一致（HTTP 客户端不支持、WebSocket 客户端接受），建议用 http://。启动时读 ~/.codex/.env；桌面 app 与 CLI 环境继承有差异报告，.env 遗留死代理是 os error 61 的常见根因。
     checks:
       - id: api
         type: http
@@ -105,6 +140,15 @@ agents:
     aliases: [gemini, gemini-cli]
     service: gemini
     process_names: [gemini, gemini.exe]
+    proxy_behavior:
+      # Sources: google-gemini/gemini-cli#6822 (socks5 crashes with
+      # "Invalid URL protocol" via undici), packages/core/src/utils/fetch.ts
+      # (undici ProxyAgent), settings schema has no proxy key.
+      env_vars: [HTTPS_PROXY, HTTP_PROXY, NO_PROXY]
+      socks5: false
+      config_file: null
+      read_timing: startup
+      notes: 基于 Node undici，只接受 http(s):// 代理 URL；写 socks5:// 启动即报 Invalid URL protocol。按 HTTPS_PROXY > https_proxy > HTTP_PROXY > http_proxy 顺序取第一个；settings.json 没有代理配置项，只能走环境变量，启动时读一次。
     checks:
       - id: api
         type: http
@@ -127,6 +171,17 @@ agents:
     aliases: [cursor]
     service: cursor
     process_names: [Cursor, cursor]
+    proxy_behavior:
+      # Sources: https://cursor.com/docs/cli/reference/configuration (CLI:
+      # HTTP_PROXY/HTTPS_PROXY + NODE_USE_ENV_PROXY=1),
+      # https://cursor.com/docs/enterprise/network-configuration (HTTP/2
+      # streaming vs proxies), forum.cursor.com/t/177352 (Node components
+      # bypass proxy).
+      env_vars: [HTTP_PROXY, HTTPS_PROXY]
+      socks5: null  # unknown
+      config_file: settings.json (http.proxy)
+      read_timing: startup
+      notes: 编辑器是 VS Code fork，用 http.proxy + http.proxySupport；但 AI 流量走独立 HTTP/2 传输，可能绕过代理，需开 HTTP Compatibility Mode（HTTP/1.1）。CLI 需额外 export NODE_USE_ENV_PROXY=1 才读代理变量。socks5 未核实。
     checks:
       - id: web
         type: http
@@ -144,6 +199,15 @@ agents:
     aliases: [windsurf, codeium]
     service: windsurf
     process_names: [Windsurf, windsurf]
+    proxy_behavior:
+      # Sources: VS Code-inherited settings (http.proxy / http.proxySupport /
+      # codeium.proxy keys observed in Windsurf user settings.json); Detect
+      # proxy toggle follows the system proxy. No official proxy page found.
+      env_vars: [HTTP_PROXY, HTTPS_PROXY]
+      socks5: null  # unknown
+      config_file: settings.json (http.proxy)
+      read_timing: startup
+      notes: VS Code fork：http.proxy 手动配或 Detect proxy 跟随系统代理（含 PAC），改完要重启编辑器；另有 codeium.proxy 键。Node 侧进程与环境变量的覆盖程度未完全核实，socks5 未知。
     checks:
       - id: api
         type: http

@@ -1,0 +1,185 @@
+"""verify_outputs dangerous-exit-group checks.
+
+AI/Dev groups must stay manual-select: url-test/fallback/load-balance (or
+sing-box urltest) re-pick the node mid-session, which changes the exit IP,
+breaks streaming responses and trips service risk control.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+
+import yaml
+
+from ai_rulec.verify import verify_outputs
+
+COVERAGE = {"services": {}, "summary": {}}
+
+
+def _write_mihomo_outdir(directory: str, groups: list[dict]) -> None:
+    rules_dir = os.path.join(directory, "AI-Rules")
+    os.makedirs(rules_dir, exist_ok=True)
+    with open(os.path.join(rules_dir, "openai.yaml"), "w", encoding="utf-8") as fh:
+        yaml.safe_dump({"payload": ["DOMAIN,openai.com"]}, fh)
+    providers = {
+        "openai": {
+            "type": "file",
+            "behavior": "classical",
+            "format": "yaml",
+            "path": "./AI-Rules/openai.yaml",
+        }
+    }
+    rules = ["RULE-SET,openai,AI-openai", "MATCH,DIRECT"]
+    meta = {"rule-providers": providers, "proxy-groups": groups, "rules": rules}
+    with open(os.path.join(directory, "mihomo-meta.yaml"), "w", encoding="utf-8") as fh:
+        yaml.safe_dump(meta, fh)
+    config = {"proxy-groups": groups, "rule-providers": providers, "rules": rules}
+    with open(os.path.join(directory, "mihomo-config.yaml"), "w", encoding="utf-8") as fh:
+        yaml.safe_dump(config, fh)
+
+
+def _write_singbox_outdir(directory: str, outbounds: list[dict]) -> None:
+    singbox = os.path.join(directory, "singbox")
+    rules_dir = os.path.join(singbox, "AI-Rules")
+    os.makedirs(rules_dir, exist_ok=True)
+    with open(os.path.join(rules_dir, "openai.json"), "w", encoding="utf-8") as fh:
+        json.dump(
+            {"version": 3, "rules": [{"domain": ["openai.com"]}]}, fh
+        )
+    with open(os.path.join(directory, "lock.json"), "w", encoding="utf-8") as fh:
+        json.dump({"formats": ["sing-box"]}, fh)
+    config = {"outbounds": outbounds}
+    with open(os.path.join(singbox, "config.json"), "w", encoding="utf-8") as fh:
+        json.dump(config, fh)
+
+
+def _select_groups() -> list[dict]:
+    return [
+        {"name": "AI-openai", "type": "select", "proxies": ["DIRECT"]},
+        {"name": "AI", "type": "select", "proxies": ["AI-openai", "DIRECT"]},
+    ]
+
+
+class MihomoGroupTypeTests(unittest.TestCase):
+    def _report(self, groups: list[dict]) -> dict:
+        with tempfile.TemporaryDirectory() as directory:
+            _write_mihomo_outdir(directory, groups)
+            return verify_outputs(directory, COVERAGE)
+
+    def test_select_groups_do_not_warn(self) -> None:
+        report = self._report(_select_groups())
+        self.assertEqual(report["checks"].get("dangerous_exit_groups"), [])
+        self.assertFalse(
+            any("auto-switching" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
+    def test_url_test_group_warns_and_names_group(self) -> None:
+        groups = _select_groups()
+        groups[0]["type"] = "url-test"
+        report = self._report(groups)
+        matches = [
+            warning
+            for warning in report["warnings"]
+            if "AI-openai" in warning and "url-test" in warning
+        ]
+        self.assertTrue(matches, report["warnings"])
+        self.assertTrue(any("select" in warning for warning in matches))
+        self.assertIn("mihomo-meta.yaml:AI-openai", report["checks"]["dangerous_exit_groups"])
+
+    def test_fallback_and_load_balance_warn(self) -> None:
+        for bad_type in ("fallback", "load-balance"):
+            groups = _select_groups()
+            groups[0]["type"] = bad_type
+            report = self._report(groups)
+            self.assertTrue(
+                any(bad_type in warning for warning in report["warnings"]),
+                (bad_type, report["warnings"]),
+            )
+
+    def test_parent_group_warns(self) -> None:
+        groups = _select_groups()
+        groups[1]["type"] = "url-test"
+        report = self._report(groups)
+        self.assertTrue(
+            any(
+                " AI " in warning or "group AI is" in warning
+                for warning in report["warnings"]
+            ),
+            report["warnings"],
+        )
+
+    def test_non_pack_group_does_not_warn(self) -> None:
+        groups = _select_groups() + [
+            {"name": "HK-auto", "type": "url-test", "proxies": ["DIRECT"]}
+        ]
+        report = self._report(groups)
+        self.assertFalse(
+            any("HK-auto" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
+    def test_dev_prefix_warns(self) -> None:
+        groups = _select_groups() + [
+            {"name": "DEV-github", "type": "url-test", "proxies": ["DIRECT"]}
+        ]
+        report = self._report(groups)
+        self.assertTrue(
+            any("DEV-github" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
+    def test_no_pack_groups_no_false_positive(self) -> None:
+        groups = [{"name": "Proxy", "type": "url-test", "proxies": ["DIRECT"]}]
+        report = self._report(groups)
+        self.assertFalse(
+            any("auto-switching" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+        self.assertEqual(report["checks"].get("dangerous_exit_groups"), [])
+
+
+class SingboxOutboundTypeTests(unittest.TestCase):
+    def _report(self, outbounds: list[dict]) -> dict:
+        with tempfile.TemporaryDirectory() as directory:
+            _write_singbox_outdir(directory, outbounds)
+            return verify_outputs(directory, COVERAGE)
+
+    def test_selector_is_safe(self) -> None:
+        report = self._report(
+            [{"type": "selector", "tag": "AI-openai", "outbounds": ["direct"]}]
+        )
+        self.assertFalse(
+            any("auto-switching" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
+    def test_urltest_warns_and_names_tag(self) -> None:
+        report = self._report(
+            [{"type": "urltest", "tag": "AI-openai", "outbounds": ["a", "b"]}]
+        )
+        matches = [
+            warning
+            for warning in report["warnings"]
+            if "AI-openai" in warning and "urltest" in warning
+        ]
+        self.assertTrue(matches, report["warnings"])
+        self.assertTrue(any("selector" in warning for warning in matches))
+        self.assertIn(
+            "singbox/config.json:AI-openai", report["checks"]["dangerous_exit_groups"]
+        )
+
+    def test_non_pack_urltest_does_not_warn(self) -> None:
+        report = self._report(
+            [{"type": "urltest", "tag": "Auto", "outbounds": ["a", "b"]}]
+        )
+        self.assertFalse(
+            any("auto-switching" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

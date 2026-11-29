@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.22.0] - 2026-11-29
+
+watch 学会发现漏网域名；verify 会拦截危险的自动切换出口组；每个 AI CLI 的代理行为有了知识库。
+
+### Added
+
+- **`learn` 子命令与 watch 采样学习**（`ai_rulec/learn.py`）：watch 每轮从 mihomo external-controller 的 `/connections` 采样活动连接，命中 `DIRECT`/`MATCH` 兜底但含服务品牌关键词（aliases 自动生成，长别名子串匹配、短别名完整 token 防误报）的域名累计进 `out/learned-domains.json`——含出现次数、首见/末见时间、样本链路。`ai-rulec learn`（`--json`）查看候选。只建议不改规则；`external-controller` 为空（FlClash 默认）时安静降级；secret 不写入建议文件。`watch --no-learn` 关闭。
+- **verify 危险出口组检测**：产物中 `AI-*`/`DEV-*` 组（含父组）若为 `url-test`/`fallback`/`load-balance`（sing-box 为 `urltest`）则 warning，点名文件与组名并给出修法——自动切换组会在长会话中途换出口 IP，导致流式中断与风控信号矛盾。pack 前缀从 `packs.yaml` 动态读取。限制：apply `--map` 指向的客户端侧目标组类型在产物层面不可见，已在代码注释说明。
+- **agents.yaml 新增 `proxy_behavior` 知识库**：每个 agent 的代理行为五元组（`env_vars`/`socks5`/`config_file`/`read_timing`/`notes`），全部经官方文档/源码/issue 核实，核实不到标 `null`（如 muse 全部 unknown）。关键结论：Claude Code 不支持 socks5 且忽略 ALL_PROXY；Codex 大写变量优先（与 curl 相反）、`.env` 遗留死代理是 `os error 61` 常见根因；Gemini CLI 的 undici 只接受 http(s)://；Cursor 的 AI 流量走独立 HTTP/2 传输需 HTTP Compatibility Mode。
+- **health 失败时自动给出代理行为提示**：agent 状态非 ok 且目录中有 `proxy_behavior.notes` 时，输出 `hint:` 行（JSON 报告亦携带 `proxy_behavior` 块）——在「为什么不通」的现场直接告诉用户这个 CLI 的代理坑。
+- `docs/PROXY-BEHAVIOR.md`：各 CLI 代理行为对照表、「终端不走系统代理」原理、TUN 替代解法、每 CLI 的具体配置方法。
+
+### Verification
+
+- learn 经真实本地 HTTP server + `reconcile_once()` 端到端 smoke：controller 发现、采样、聚合、建议文件 schema 全部正确。
+- verify 新检查在真实 `out/` 产物上无误报。
+- 全套单元测试 277 个通过。
+
 ## [0.21.0] - 2026-11-29
 
 `health --consistency` 一致性审计：回答的不是「通不通」，而是「服务端看到的你是不是自相矛盾」。服务目录补齐认证/遥测/CDN 链路域。

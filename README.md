@@ -138,7 +138,7 @@ ai-rulec service uninstall              # 停止并移除
 | `doctor` | 检查并可选修复 hashed provider cache | `--fix`、`--dry-run` |
 | `apply` | 合并进真实 profile，备份、拷贝 provider、mihomo 验证、原子写 | `--dry-run`、`--rules-last`、`--reset-proxies`、`--no-repair-cache` |
 | `watch` | 轮询 config/profile，重放丢失的 AI 组、修 cache、周期健康检查 | `--once`、`--no-reapply`、`--no-fix-cache`、`--health` |
-| `verify` | 校验 `out/` 里的 mihomo / sing-box / Surge / Tower 产物与 provider 是否自洽 | `--out` |
+| `verify` | 校验产物与 provider 自洽；AI/DEV 组被改成 url-test 等自动切换类型时告警 | `--out` |
 | `rollback` | 恢复 apply 前的 profile/AI-Rules | `--list`、`--dry-run` |
 | `merge` | 只合并 base + meta，不碰 FlClash 数据目录 | `--target`、`--map` |
 | `surge` | 把 AI 组/规则补丁进现有 Surge profile，`surge-cli --check` 通过后才原子写 | `--dry-run`、`--rules-last`、`--no-backup` |
@@ -146,6 +146,7 @@ ai-rulec service uninstall              # 停止并移除
 | `singbox-watch` | 订阅刷新后自动重打 Hiddify/sing-box 补丁 | `--once`、`--dry-run`、`--force`、`--interval` |
 | `health` | 检查 agent 端点与本地 CLI；`--consistency` 做出口/IPv6/DNS/时区一致性审计 | `--proxy auto\|direct\|URL`、`--compare`、`--agent`、`--consistency` |
 | `devprobe` | 按 pack 声明探测服务端点（GitHub/npm/PyPI/Docker/HF） | `--pack dev`、`--service`、`--proxy` |
+| `learn` | 查看 watch 从 mihomo `/connections` 学到的疑似漏网 AI 域名候选 | `--json`、`--out` |
 | `service` | 注册/查询/移除后台 watch（launchd / systemd user / 计划任务） | `--dry-run`、`--json`、`--interval` |
 | `ui` | 本地 Web 控制台，loopback + 一次性 token | `--port`、`--no-open` |
 
@@ -355,7 +356,9 @@ ai_rulec/
   jsformat.py   # FlClash 覆写脚本生成
   models.py     # 规则与服务的 dataclass 定义
   normalize.py  # 域名归一化、共享域名单、排除规则
-  verify.py     # mihomo / sing-box / surge-cli 校验器调用
+  verify.py     # 产物校验（含危险出口组检测）
+  consistency.py # 出口/IPv6/DNS/时区一致性审计
+  learn.py      # mihomo 连接采样与漏网域名学习
   defaults.py   # 内置默认配置解析（内置包 -> 本地覆盖）
   packs.py      # pack 注册表：ai / dev，组前缀与跨 pack 重名检查
   paths.py      # 最近一次 build 的输出、跨目录 --meta、mihomo 定位
@@ -377,6 +380,7 @@ docs/
   LICENSE-ASSESSMENT.md  # 许可证策略
   AUDIT.md      # 内部审查与整改记录
   SIGNAL-CONSISTENCY.md  # 信号一致性原理与域名取舍
+  PROXY-BEHAVIOR.md  # 各 AI CLI 的代理行为对照与配法
   TRADEMARKS.md  # 商标声明
 ai_rulec/data/services.yaml   # 内置默认：11 个服务的 known_domains/processes
 ai_rulec/data/agents.yaml     # 内置默认：agent -> service/checks
@@ -416,6 +420,9 @@ tests/test_devprobe.py       # dev pack 探针
 tests/test_jsformat.py       # FlClash 覆写脚本输出
 tests/test_sources_filter.py # redistributable 来源过滤
 tests/test_consistency.py    # 一致性审计（mock 全离线）
+tests/test_learn.py          # 连接采样学习的判定与聚合
+tests/test_verify.py         # 危险出口组检测
+tests/test_proxy_behavior.py # 代理行为知识库 schema 与 surfacing
 tests/test_check_secrets.py  # 敏感信息扫描器自身的回归
 ```
 

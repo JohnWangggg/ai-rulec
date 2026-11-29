@@ -24,6 +24,7 @@ from .health import (
     proxy_skip,
     resolve_proxy_url,
 )
+from .learn import LEARNED_FILE, read_suggestions
 from .merge import merge_profile, parse_target_map
 from .probe import load_probes, probe_domains
 from .profile import (
@@ -731,6 +732,8 @@ def _watch(args: argparse.Namespace) -> int:
             check_agent_health=args.health,
             agents_interval=args.agents_interval,
             agents_timeout=args.agents_timeout,
+            learn_domains=args.learn,
+            learn_timeout=args.learn_timeout,
         )
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         raise SystemExit(f"watch: {exc}") from exc
@@ -776,11 +779,73 @@ def _watch(args: argparse.Namespace) -> int:
             )
             if health.get("down_agents"):
                 print("down:    " + ", ".join(health["down_agents"]))
+        learn = result.get("learn") or {}
+        learned_count = int(learn.get("candidates") or 0)
+        if learned_count:
+            print(f"learned: {learned_count} candidates")
         for warning in result.get("warnings") or []:
             print(f"warning: {warning}")
         for error in result.get("errors") or []:
             print(f"error:   {error}")
     return 0 if result.get("ok") else 1
+
+
+def _learn(args: argparse.Namespace) -> int:
+    """Show the human-review domain suggestions produced by watch."""
+    out_dir = paths.resolve_out(args.out)
+    path = out_dir / LEARNED_FILE
+    report = read_suggestions(path)
+    if report is None:
+        report = {
+            "version": 1,
+            "generated_at": None,
+            "config": None,
+            "controller": None,
+            "configured": False,
+            "available": False,
+            "reason": f"{path} not found; run ai-rulec watch first",
+            "summary": {
+                "candidates": 0,
+                "new_candidates": 0,
+                "samples": 0,
+                "connections_seen": 0,
+                "last_connections": 0,
+                "last_fallback": 0,
+                "last_candidates": 0,
+                "last_covered_chain": 0,
+                "last_covered_domain": 0,
+                "last_ignored": 0,
+            },
+            "candidates": [],
+        }
+        missing = True
+    else:
+        missing = False
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 1 if missing else 0
+
+    if missing:
+        print(f"learn:   unavailable ({report['reason']})")
+        return 1
+    if not report.get("available"):
+        print(f"learn:   unavailable ({report.get('reason') or 'external-controller not available'})")
+    summary = report.get("summary") or {}
+    count = int(summary.get("candidates") or len(report.get("candidates") or []))
+    print(f"learned: {count} candidates")
+    print(f"file:    {path}")
+    if report.get("controller"):
+        print(f"api:     {report['controller']}")
+    for item in report.get("candidates") or []:
+        services = ",".join(item.get("services") or []) or "-"
+        print(
+            f"  {item.get('domain'):<42} {services:<14} "
+            f"count={item.get('count', 0):<4} last={item.get('last_seen') or '-'}"
+        )
+    if count:
+        print("review these candidates before adding them to services.yaml; nothing was changed")
+    return 0
 
 
 def _devprobe(args: argparse.Namespace) -> int:
@@ -1122,6 +1187,16 @@ def _health(args: argparse.Namespace) -> int:
         f"summary: {summary['ok']} ok, {summary['degraded']} degraded, "
         f"{summary['down']} down"
     )
+    # Surface per-agent proxy behavior notes exactly when they matter: the
+    # agent is failing and the fix is usually "your CLI does not read the
+    # system proxy" or "this one cannot do socks5".
+    for item in report["agents"]:
+        if item["status"] == "ok":
+            continue
+        behavior = item.get("proxy_behavior") or {}
+        notes = behavior.get("notes")
+        if notes:
+            print(f"hint:    {item['name']}: {notes}")
     return 0 if report["ok"] else 1
 
 
@@ -1524,8 +1599,24 @@ def main(argv: list[str] | None = None) -> int:
     watch.add_argument("--agent", action="append", default=[])
     watch.add_argument("--agents-interval", type=float, default=300.0)
     watch.add_argument("--agents-timeout", type=float, default=6.0)
+    watch.add_argument(
+        "--no-learn",
+        action="store_false",
+        dest="learn",
+        default=True,
+        help="do not sample external-controller connections for domain candidates",
+    )
+    watch.add_argument("--learn-timeout", type=float, default=1.5)
     watch.add_argument("--json", action="store_true")
     watch.set_defaults(func=_watch)
+
+    learn = sub.add_parser(
+        "learn",
+        help="show AI/dev domain candidates learned from mihomo connections",
+    )
+    learn.add_argument("--out", default=None, help="build directory holding learned-domains.json")
+    learn.add_argument("--json", action="store_true")
+    learn.set_defaults(func=_learn)
 
     status = sub.add_parser(
         "status", help="show profile, cache, port, and watch health"
