@@ -254,6 +254,74 @@ class TimezoneTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
 
 
+class DomainSelectionTests(unittest.TestCase):
+    def test_distinct_apexes_preferred(self) -> None:
+        domains = [
+            "api.example.com",
+            "cdn.example.com",
+            "other.org",
+            "third.net",
+            "www.example.com",
+        ]
+        picked = consistency.select_trace_domains(domains, cap=3)
+        # The three distinct apexes win over the third example.com alias,
+        # even though www.example.com is not the one that gets dropped.
+        self.assertEqual(picked, ["api.example.com", "other.org", "third.net"])
+
+    def test_cap_limits_count_and_keeps_order(self) -> None:
+        domains = ["a.com", "b.com", "c.com", "d.com", "e.com"]
+        self.assertEqual(consistency.select_trace_domains(domains, cap=3), ["a.com", "b.com", "c.com"])
+
+    def test_duplicate_apexes_fill_remaining_slots(self) -> None:
+        domains = ["api.example.com", "cdn.example.com", "other.org"]
+        picked = consistency.select_trace_domains(domains, cap=2)
+        self.assertEqual(picked, ["api.example.com", "other.org"])
+
+    def test_probe_fanout_respects_cap(self) -> None:
+        services = {
+            "wide": {"known_domains": [f"d{i}.example.com" for i in range(10)]},
+        }
+        routes = [("cdn-cgi/trace", trace_body("x", "1.2.3.4")), ("ip-api.com", geo("US"))]
+        patcher, opener = patch_opener(routes)
+        with patcher:
+            consistency.probe_traces(services, proxy_url=None, timeout=1)
+        probed = [u for u in opener.urls if "cdn-cgi" in u]
+        self.assertEqual(len(probed), consistency.MAX_TRACE_DOMAINS)
+        self.assertLessEqual(consistency.MAX_TRACE_DOMAINS, 4)
+
+
+class FetchTimeoutCapTests(unittest.TestCase):
+    def test_timeout_is_capped(self) -> None:
+        routes = [("", "body")]
+        patcher, opener = patch_opener(routes)
+        seen: list[float | None] = []
+        original_open = opener.open
+
+        def recording_open(request, timeout=None):
+            seen.append(timeout)
+            return original_open(request, timeout)
+
+        opener.open = recording_open
+        with patcher:
+            consistency._fetch("http://example.test/", None, timeout=10.0)
+        self.assertEqual(seen, [consistency.FETCH_TIMEOUT_CAP])
+
+    def test_shorter_timeout_is_honoured(self) -> None:
+        routes = [("", "body")]
+        patcher, opener = patch_opener(routes)
+        seen: list[float | None] = []
+        original_open = opener.open
+
+        def recording_open(request, timeout=None):
+            seen.append(timeout)
+            return original_open(request, timeout)
+
+        opener.open = recording_open
+        with patcher:
+            consistency._fetch("http://example.test/", None, timeout=0.5)
+        self.assertEqual(seen, [0.5])
+
+
 class AuditTests(unittest.TestCase):
     def routes(self) -> list[tuple[str, object]]:
         return [

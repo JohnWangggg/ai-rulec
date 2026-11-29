@@ -1053,7 +1053,7 @@ def _health_consistency(args: argparse.Namespace) -> int:
         report = audit_consistency(
             services,
             proxy_url=proxy_url,
-            timeout=min(float(args.timeout), 4.0),
+            timeout=min(float(args.timeout), 2.0),
             # The trace fan-out is one probe per catalog domain; the agent
             # sweep's default of 6 workers would serialize ~100 probes into
             # half a minute of waiting on blackholed hosts.

@@ -1,3 +1,3 @@
 """ai-rulec: compile AI-service rules into verifiable proxy configs."""
 
-__version__ = "0.22.1"
+__version__ = "0.23.0"

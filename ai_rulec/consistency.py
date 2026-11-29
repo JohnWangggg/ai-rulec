@@ -24,9 +24,20 @@ USER_AGENT = "ai-rulec-consistency/0.1"
 DEFAULT_TIMEOUT = 4.0
 DEFAULT_WORKERS = 10
 # Trace probing fans out per domain; capping per service keeps the audit
-# bounded for catalogs with a dozen aliases while still catching a split rule
-# (in practice the hot domains are listed first).
-MAX_TRACE_DOMAINS = 8
+# bounded for catalogs with a dozen aliases. Domains of one service almost
+# always share a rule group — hence the same exit — so 3 well-chosen domains
+# (distinct registrable apexes preferred) catch a split rule nearly as well
+# as 8, while cutting the fan-out — and with it the number of blackholed
+# probes that each burn a full timeout — by more than half. This is a
+# deliberate semantic trade-off: at most MAX_TRACE_DOMAINS domains per
+# service are ever probed.
+MAX_TRACE_DOMAINS = 3
+# Every endpoint this module talks to (CF trace, ipify, ip-api) answers in
+# well under a second on a healthy path; a probe still hanging at 2s is a
+# blackhole, and waiting longer only burns wall-clock on the same verdict.
+# Callers may ask for a longer timeout, but no single fetch is allowed to
+# exceed this cap — shorter caller timeouts are always honoured.
+FETCH_TIMEOUT_CAP = 2.0
 
 TRACE_PATH = "/cdn-cgi/trace"
 IPIFY_V4 = "https://api.ipify.org"
@@ -46,7 +57,12 @@ def load_services(path: str) -> dict[str, dict[str, Any]]:
 
 
 def _fetch(url: str, proxy_url: str | None, timeout: float) -> tuple[str | None, str | None]:
-    """Return (body, error_type). Never raises: transport trouble is data."""
+    """Return (body, error_type). Never raises: transport trouble is data.
+
+    The effective timeout is ``min(timeout, FETCH_TIMEOUT_CAP)`` — see the
+    cap's comment for why no echo-endpoint probe may wait longer.
+    """
+    timeout = min(timeout, FETCH_TIMEOUT_CAP)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with _opener(proxy_url).open(request, timeout=timeout) as response:
@@ -133,10 +149,61 @@ def check_exit_consistency(
     are skipped, which is reported rather than hidden.
     """
     started = time.monotonic()
+    exits = probe_traces(services, proxy_url=proxy_url, timeout=timeout, workers=workers)
+    report = _exit_report(services, exits, baseline, proxy_url=proxy_url, timeout=timeout)
+    report["latency_ms"] = _latency(started)
+    return report
+
+
+def _apex(domain: str) -> str:
+    """Best-effort registrable apex: the last two labels.
+
+    ``co.uk``-style suffixes make this a heuristic rather than a correct public
+    -suffix computation, but it only steers sampling diversity — a wrong guess
+    costs nothing beyond probing two sibling domains.
+    """
+    parts = domain.split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else domain
+
+
+def select_trace_domains(domains: list[str], cap: int = MAX_TRACE_DOMAINS) -> list[str]:
+    """Pick up to ``cap`` probe domains, preferring distinct apexes.
+
+    Domains sharing a rule group share an exit, and domains sharing an apex
+    almost always share a rule group — so covering as many different apexes
+    as possible maximises the chance of catching a split rule within the cap.
+    Original catalog order is preserved within each diversity tier.
+    """
+    picked: list[str] = []
+    seen_apexes: set[str] = set()
+    rest: list[str] = []
+    for domain in domains:
+        apex = _apex(domain)
+        if apex not in seen_apexes:
+            seen_apexes.add(apex)
+            picked.append(domain)
+        else:
+            rest.append(domain)
+    return (picked + rest)[:cap]
+
+
+def probe_traces(
+    services: dict[str, dict[str, Any]],
+    *,
+    proxy_url: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    workers: int = DEFAULT_WORKERS,
+) -> dict[str, dict[str, Any]]:
+    """Fan out CF trace probes over catalog domains; pure network phase.
+
+    Returns ``{service: {"ips": {domain: ip}, "skipped": [...],
+    "unreachable": [...]}}`` with no pass/fail judgement attached, so the
+    probing can overlap the baseline lookup in :func:`audit_consistency`.
+    """
     tasks: list[tuple[str, str]] = []
     for name, cfg in services.items():
         domains = [str(d).strip(".") for d in cfg.get("known_domains", [])]
-        for domain in domains[:MAX_TRACE_DOMAINS]:
+        for domain in select_trace_domains(domains):
             tasks.append((name, domain))
 
     def probe(task: tuple[str, str]) -> tuple[str, str, str | None, str | None]:
@@ -146,7 +213,14 @@ def check_exit_consistency(
 
     exits: dict[str, dict[str, Any]] = {}
     if tasks:
-        with ThreadPoolExecutor(max_workers=max(1, min(workers, len(tasks)))) as pool:
+        # Blackholed domains each burn the full fetch cap, so the wall-clock
+        # shape is rounds × timeout: with fewer workers than tasks the stragglers
+        # queue behind each other and multiply the tail. The fan-out is small
+        # and hard-bounded by catalog size × MAX_TRACE_DOMAINS, so the pool
+        # scales to one thread per task (32 at most); `workers` still acts as
+        # the ceiling for larger catalogs or a higher explicit setting.
+        parallelism = min(len(tasks), max(workers, min(len(tasks), 32)))
+        with ThreadPoolExecutor(max_workers=max(1, parallelism)) as pool:
             for name, domain, ip, error in pool.map(probe, tasks):
                 entry = exits.setdefault(name, {"ips": {}, "skipped": [], "unreachable": []})
                 if ip:
@@ -155,7 +229,18 @@ def check_exit_consistency(
                     entry["unreachable"].append(domain)
                 else:
                     entry["skipped"].append(domain)
+    return exits
 
+
+def _exit_report(
+    services: dict[str, dict[str, Any]],
+    exits: dict[str, dict[str, Any]],
+    baseline: dict[str, Any],
+    *,
+    proxy_url: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    """Comparison phase of the exit check: pure judgement over probe data."""
     baseline_ip = baseline.get("ip")
     baseline_country = (baseline.get("geo") or {}).get("countryCode")
     geo_cache: dict[str, dict[str, Any] | None] = {}
@@ -164,6 +249,19 @@ def check_exit_consistency(
         if ip not in geo_cache:
             geo_cache[ip] = geo_lookup(ip, proxy_url, timeout)
         return geo_cache[ip]
+
+    # The comparison loop below is serial per service; prefetch every distinct
+    # exit geo concurrently so N consistent services don't cost N serial
+    # lookups (each up to the fetch cap on a bad path).
+    if baseline_ip and baseline_country:
+        candidates = {
+            ip
+            for name in services
+            for ip in set(exits.get(name, {}).get("ips", {}).values())
+        }
+        if len(candidates) > 1:
+            with ThreadPoolExecutor(max_workers=min(len(candidates), 8)) as pool:
+                list(pool.map(geo, sorted(candidates)))
 
     worst = "unknown"
     service_reports: list[dict[str, Any]] = []
@@ -215,7 +313,7 @@ def check_exit_consistency(
         "services": service_reports,
         "baseline_ip": baseline_ip,
         "note": "non-cloudflare domains cannot report an exit and are skipped",
-        "latency_ms": _latency(started),
+        "latency_ms": 0,  # filled in by the caller, which owns the clock
     }
 
 
@@ -232,11 +330,43 @@ def check_ipv6(
     pass with an explicit note, not an error.
     """
     started = time.monotonic()
-    v4 = baseline.get("ip")
+    probe = probe_ipv6(proxy_url=proxy_url, timeout=timeout)
+    return _ipv6_evaluate(probe, baseline, started, proxy_url=proxy_url, timeout=timeout)
+
+
+def probe_ipv6(
+    *, proxy_url: str | None = None, timeout: float = DEFAULT_TIMEOUT
+) -> dict[str, Any]:
+    """Network phase of the ipv6 check: the v6 exit and its geo.
+
+    Nothing here depends on the baseline, so the audit overlaps it with the
+    baseline lookup; only the comparison in :func:`_ipv6_evaluate` waits.
+    Note the v6 geo lookup now happens even when no v4 baseline exists — one
+    extra read-only lookup in that edge case, in exchange for parallelism in
+    the common one.
+    """
     body, error = _fetch(IPIFY_V6, proxy_url, timeout)
     v6 = (body or "").strip() or None
     if v6 and (":" not in v6 or len(v6) > 45):
         v6 = None
+    return {
+        "v6": v6,
+        "error": error,
+        "geo_v6": geo_lookup(v6, proxy_url, timeout) if v6 else None,
+    }
+
+
+def _ipv6_evaluate(
+    probe: dict[str, Any],
+    baseline: dict[str, Any],
+    started: float,
+    *,
+    proxy_url: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> dict[str, Any]:
+    v4 = baseline.get("ip")
+    v6 = probe["v6"]
+    error = probe["error"]
     if v6 is None:
         return {
             "status": "ok",
@@ -256,7 +386,7 @@ def check_ipv6(
             "latency_ms": _latency(started),
         }
     geo_v4 = baseline.get("geo") or geo_lookup(v4, proxy_url, timeout)
-    geo_v6 = geo_lookup(v6, proxy_url, timeout)
+    geo_v6 = probe["geo_v6"]
     cc_v4 = (geo_v4 or {}).get("countryCode")
     cc_v6 = (geo_v6 or {}).get("countryCode")
     if not cc_v4 or not cc_v6:
@@ -294,24 +424,46 @@ def check_dns(
     exit country is the classic DNS leak shape.
     """
     started = time.monotonic()
+    probe = probe_dns(proxy_url=proxy_url, timeout=timeout)
+    return _dns_evaluate(probe, baseline, started)
+
+
+def probe_dns(
+    *, proxy_url: str | None = None, timeout: float = DEFAULT_TIMEOUT
+) -> dict[str, Any]:
+    """Network phase of the dns check: resolver ip and its geo.
+
+    Baseline-independent, so the audit overlaps it with the baseline lookup;
+    only the comparison in :func:`_dns_evaluate` waits for the baseline.
+    """
     data, error = _fetch_json(EDNS_URL, proxy_url, timeout)
     dns = (data or {}).get("dns") or {}
     resolver_ip = dns.get("ip")
+    return {
+        "resolver_ip": resolver_ip,
+        "resolver_geo": dns.get("geo"),
+        "geo": geo_lookup(str(resolver_ip), proxy_url, timeout) if resolver_ip else None,
+        "error": error,
+    }
+
+
+def _dns_evaluate(probe: dict[str, Any], baseline: dict[str, Any], started: float) -> dict[str, Any]:
+    resolver_ip = probe["resolver_ip"]
     if not resolver_ip:
         return {
             "status": "unknown",
             "resolver_ip": None,
-            "error": error or "parse",
+            "error": probe["error"] or "parse",
             "latency_ms": _latency(started),
         }
-    geo = geo_lookup(str(resolver_ip), proxy_url, timeout)
+    geo = probe["geo"]
     resolver_country = (geo or {}).get("countryCode")
     exit_country = (baseline.get("geo") or {}).get("countryCode")
     if not resolver_country or not exit_country:
         return {
             "status": "unknown",
             "resolver_ip": resolver_ip,
-            "resolver_geo": dns.get("geo"),
+            "resolver_geo": probe["resolver_geo"],
             "error": "geo lookup incomplete",
             "latency_ms": _latency(started),
         }
@@ -320,7 +472,7 @@ def check_dns(
         "status": "warning" if leak else "ok",
         "resolver_ip": resolver_ip,
         "resolver_country": resolver_country,
-        "resolver_geo": dns.get("geo"),
+        "resolver_geo": probe["resolver_geo"],
         "exit_country": exit_country,
         "leak": leak,
         "error": None,
@@ -365,33 +517,58 @@ def audit_consistency(
         raise ValueError(f"unknown consistency check(s): {', '.join(unknown)}")
 
     started = time.monotonic()
-    baseline = baseline_exit(proxy_url, timeout)
     results: dict[str, Any] = {}
 
     def need_geo() -> bool:
         return any(c in selected for c in ("exit", "ipv6", "dns", "timezone"))
 
-    if need_geo() and baseline.get("geo") is None and baseline.get("ip"):
-        baseline["geo"] = geo_lookup(str(baseline["ip"]), proxy_url, timeout)
+    def full_baseline() -> dict[str, Any]:
+        result = baseline_exit(proxy_url, timeout)
+        if need_geo() and result.get("geo") is None and result.get("ip"):
+            result["geo"] = geo_lookup(str(result["ip"]), proxy_url, timeout)
+        return result
 
-    # Independent network checks run concurrently; the trace fan-out already
-    # parallelises internally so it runs in the same pool batch.
-    def run_exit() -> dict[str, Any]:
-        return check_exit_consistency(
-            services, baseline, proxy_url=proxy_url, timeout=timeout, workers=workers
+    # The baseline lookup is two serial echo calls of up to the fetch cap
+    # each; the trace fan-out is dozens of probes. Neither depends on the
+    # other, so both start at once — only the *comparison* phases wait for
+    # the baseline. Pool workers must cover every submitted task because
+    # ipv6/dns park on the baseline future inside the same pool.
+    task_count = 1 + sum(1 for c in ("exit", "ipv6", "dns") if c in selected)
+    with ThreadPoolExecutor(max_workers=max(1, task_count)) as pool:
+        baseline_future = pool.submit(full_baseline)
+        probe_future = (
+            pool.submit(probe_traces, services, proxy_url=proxy_url, timeout=timeout, workers=workers)
+            if "exit" in selected
+            else None
         )
 
-    def run_ipv6() -> dict[str, Any]:
-        return check_ipv6(baseline, proxy_url=proxy_url, timeout=timeout)
+        # The probe phases are baseline-independent and start at once in
+        # their own threads; only the comparisons park on the baseline.
+        def run_ipv6() -> dict[str, Any]:
+            check_started = time.monotonic()
+            probe = probe_ipv6(proxy_url=proxy_url, timeout=timeout)
+            return _ipv6_evaluate(
+                probe, baseline_future.result(), check_started, proxy_url=proxy_url, timeout=timeout
+            )
 
-    def run_dns() -> dict[str, Any]:
-        return check_dns(baseline, proxy_url=proxy_url, timeout=timeout)
+        def run_dns() -> dict[str, Any]:
+            check_started = time.monotonic()
+            probe = probe_dns(proxy_url=proxy_url, timeout=timeout)
+            return _dns_evaluate(probe, baseline_future.result(), check_started)
 
-    runners = {"exit": run_exit, "ipv6": run_ipv6, "dns": run_dns}
-    active = {name: fn for name, fn in runners.items() if name in selected}
-    with ThreadPoolExecutor(max_workers=max(1, len(active) or 1)) as pool:
-        for name, result in zip(active, pool.map(lambda fn: fn(), active.values())):
-            results[name] = result
+        futures = {}
+        if "ipv6" in selected:
+            futures["ipv6"] = pool.submit(run_ipv6)
+        if "dns" in selected:
+            futures["dns"] = pool.submit(run_dns)
+
+        baseline = baseline_future.result()
+        if probe_future is not None:
+            exits = probe_future.result()
+            results["exit"] = _exit_report(services, exits, baseline, proxy_url=proxy_url, timeout=timeout)
+        for name, future in futures.items():
+            results[name] = future.result()
+
     if "timezone" in selected:
         results["timezone"] = check_timezone(baseline)
 

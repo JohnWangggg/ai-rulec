@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.23.0] - 2026-11-29
+
+控制台能审阅漏网域名候选；一致性审计提速 2.5-3.5 倍；README 全面重写。
+
+### Added
+
+- **控制台「学习候选」审阅区块**（`ui`）：表格展示 watch 学到的疑似漏网域名（域名/候选服务/次数/首末见时间），每行带「忽略」按钮——忽略持久化到 `<out>/learned-dismissed.json`（独立于每次重建都会被覆盖的报告文件），learner 写报告时与 UI 读取时双层过滤，`ai-rulec learn` CLI 同步受益。空态/无文件态/学习器不可用态分别提示；确认弹窗说明恢复方式（手动删 JSON 条目）。`/api/learn` GET、`/api/learn/dismiss` POST，鉴权完全复用现有 token 机制。提示文案明确「本控制台不提供一键加规则」——是否采纳仍由你手动编辑 services.yaml 决定。
+
+### Performance
+
+- **`health --consistency` 从 ~17s 降到 ~5s**（实测 4.7-6.8s，网络波动）：baseline 与各项探测从串行管线改为 t=0 全部并行（probe/evaluate 两阶段重构，仅比较阶段等 baseline）；单探测超时上限 2s（urllib timeout 是每次 socket 操作级，黑洞域名 CONNECT+read 两阶段实际烧 2×timeout，正常 echo 端点 <1s）；每服务探测域名 8 → 3 且优先不同 apex（同服务域名基本同规则组同出口，3 个不同 apex 几乎不损失偏离检出能力，fanout 65 → 31）；fanout 改为一任务一线程（CPython 阻塞 IO 释放 GIL，实测 16→40 workers 近线性加速）；exit 报告的 geo 预取并行化。语义变化已写入代码注释：`--timeout` 传更大值不再生效于单个探测，传更小值仍生效。原 17 个测试全部未改动通过，新增 6 个测试覆盖 cap/apex 多样性/截断行为。
+
+### Changed
+
+- **README 全面重写**（489 → 170 行）：首屏改为 badges + 控制台截图 + 痛点/卖点结构，新增与同类项目（VPSDance/ai-proxy-rules、网页版检测工具）的差异对照表；细节内容下沉到后半或指向 docs。参考 clash-verge-rev / mihomo-party 等头部项目的组织方式。修正一处事实错误：ai-rulec 尚未上 PyPI，安装命令改为 `pip install git+https://...`。
+- 新增 `docs/assets/console.png` 控制台实机截图（含学习候选区块）。
+- `cli.py` 的 consistency timeout clamp 4.0 → 2.0，与模块内部实际上限一致（语义诚实）。
+
+### Verification
+
+- 全套单元测试 **299 个通过**（skip 2），含 UI learn 11 个新测试（真实 HTTP server 端到端：403/忽略持久化/非法域名拒绝）与 consistency 6 个新测试。
+- 真实环境 `health --consistency` 6.8s 完成（原 17.2s），正确检出 anthropic 出口偏离的真阳性。
+- 敏感信息扫描 0 命中。
+
+
 ## [0.22.1] - 2026-11-29
 
 修复 0.22.0 的 CI 扫描失败：敏感信息扫描器把「处理凭证的代码」误判为「提交的凭证」。

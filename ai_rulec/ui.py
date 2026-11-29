@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
-from . import paths
+from . import learn, paths
 from .profile import discover_profiles, pick_profile
 from .status import profile_status
 
@@ -157,6 +157,66 @@ def _health_payload(force: bool = False) -> dict[str, object]:
     return data
 
 
+def _learn_paths() -> tuple[Path, Path]:
+    """``(learned-domains.json, learned-dismissed.json)`` inside the build dir."""
+    out = paths.resolve_out()
+    return out / learn.LEARNED_FILE, out / learn.DISMISSED_FILE
+
+
+def _learn_payload() -> dict[str, object]:
+    """``/api/learn`` body: review candidates, dismissed ones filtered out.
+
+    The payload is deliberately total: a missing suggestions file (the learner
+    has never sampled, or the build directory is gone) is an empty state, not
+    an error.  Dismissals are reapplied here even if the on-disk report was
+    written before the operator dismissed a domain.
+    """
+    learned_path, dismissed_path = _learn_paths()
+    dismissed = learn.load_dismissed(dismissed_path)
+    report = learn.read_suggestions(learned_path)
+    if report is None:
+        return {
+            "ok": True,
+            "missing": True,
+            "configured": None,
+            "available": None,
+            "reason": None,
+            "generated_at": None,
+            "summary": {},
+            "dismissed": len(dismissed),
+            "candidates": [],
+        }
+    candidates = [
+        item
+        for item in report.get("candidates") or []
+        if isinstance(item, dict) and item.get("domain") not in dismissed
+    ]
+    candidates.sort(key=lambda item: (-int(item.get("count") or 0), str(item.get("domain") or "")))
+    return {
+        "ok": True,
+        "missing": False,
+        "configured": report.get("configured"),
+        "available": report.get("available"),
+        "reason": report.get("reason"),
+        "generated_at": report.get("generated_at"),
+        "summary": report.get("summary") or {},
+        "dismissed": len(dismissed),
+        "candidates": candidates,
+    }
+
+
+def _dismiss_candidate(domain: str) -> dict[str, object]:
+    _learned_path, dismissed_path = _learn_paths()
+    try:
+        with _state_lock:
+            dismissed = learn.dismiss_domain(dismissed_path, domain)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    except OSError as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {"ok": True, "domain": learn.normalize_host(domain), "dismissed": len(dismissed)}
+
+
 def _run_action(action: str) -> dict[str, object]:
     argv = ACTIONS.get(action)
     if argv is None:
@@ -250,6 +310,10 @@ padding:12px;overflow:auto;max-height:260px;font-size:12px;white-space:pre-wrap}
 <h3>Agent 连通性 <span class="pill" id="health-at">–</span></h3>
 <table><thead><tr><th>Agent</th><th>状态</th><th>原因</th></tr></thead><tbody id="agents"></tbody></table>
 
+<h3>学习候选 <span class="pill" id="learn-at">–</span></h3>
+<div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。确认后请手动编辑 config/services.yaml 并「重建规则」；本控制台不提供一键加规则。「忽略」后该域名不再出现在列表中。</div>
+<table><thead><tr><th>域名</th><th>候选服务</th><th>次数</th><th>首见</th><th>末见</th><th></th></tr></thead><tbody id="learned"></tbody></table>
+
 <h3>注意</h3>
 <table><tbody id="notes"></tbody></table>
 
@@ -300,6 +364,50 @@ async function loadHealth(force=false) {
     `<tr><td>${esc(a.display_name || a.name)}</td><td>${dot(a.status)}</td><td class="sub">${esc(a.reason || '')}</td></tr>`).join('')
     || '<tr><td colspan="3" style="color:var(--muted)">无可检查的 agent</td></tr>';
 }
+const shortTime = (s) => s ? String(s).replace('T', ' ').slice(0, 16) : '–';
+async function loadLearn() {
+  const r = await api('/api/learn');
+  const d = await r.json();
+  const items = d.candidates || [];
+  if (d.missing) {
+    $('learn-at').textContent = '尚无数据';
+  } else if (d.available === false) {
+    $('learn-at').textContent = '学习器不可用';
+  } else {
+    $('learn-at').textContent = `${items.length} 个候选` + (d.dismissed ? ` / 已忽略 ${d.dismissed}` : '');
+  }
+  $('learn-hint').style.display = items.length ? '' : 'none';
+  if (d.missing) {
+    $('learned').innerHTML = '<tr><td colspan="6" style="color:var(--muted)">还没有学习数据：学习器随后台看护采样后自动生成 learned-domains.json。</td></tr>';
+    return;
+  }
+  if (d.available === false && !items.length) {
+    $('learned').innerHTML = `<tr><td colspan="6" style="color:var(--muted)">学习器当前不可用：${esc(d.reason || '未知原因')}</td></tr>`;
+    return;
+  }
+  $('learned').innerHTML = items.map((c) =>
+    `<tr><td class="tag">${esc(c.domain)}</td><td class="tag">${esc((c.services || []).join(', '))}</td>` +
+    `<td>${esc(c.count)}</td><td class="sub">${esc(shortTime(c.first_seen))}</td><td class="sub">${esc(shortTime(c.last_seen))}</td>` +
+    `<td><button data-dismiss="${esc(c.domain)}">忽略</button></td></tr>`).join('')
+    || '<tr><td colspan="6" style="color:var(--muted)">暂无候选 — 目前没有疑似漏网的 AI 域名。</td></tr>';
+  document.querySelectorAll('button[data-dismiss]').forEach((b) =>
+    b.addEventListener('click', () => dismiss(b.dataset.dismiss)));
+}
+async function dismiss(domain) {
+  if (!confirm(`忽略 ${domain}？\n之后如需恢复，删除 out/learned-dismissed.json 中对应条目即可。`)) return;
+  try {
+    const r = await fetch('/api/learn/dismiss?token=' + encodeURIComponent(token), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({domain})
+    });
+    const out = await r.json();
+    if (!out.ok) $('log').textContent = '忽略失败：' + (out.error || '未知错误');
+    await loadLearn();
+  } catch (e) {
+    $('log').textContent = String(e);
+  }
+}
 async function act(action) {
   const buttons = [...document.querySelectorAll('button[data-action]')];
   buttons.forEach((b) => b.disabled = true);
@@ -321,9 +429,10 @@ async function act(action) {
 }
 document.querySelectorAll('button[data-action]').forEach((b) =>
   b.addEventListener('click', () => act(b.dataset.action)));
-$('refresh').addEventListener('click', () => { loadState(); loadHealth(true); });
-loadState(); loadHealth();
+$('refresh').addEventListener('click', () => { loadState(); loadHealth(true); loadLearn(); });
+loadState(); loadHealth(); loadLearn();
 setInterval(loadState, 8000);
+setInterval(loadLearn, 15000);
 </script>
 </html>
 """
@@ -375,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/health":
             force = (parse_qs(urlparse(self.path).query).get("force") or ["0"])[0] == "1"
             self._json(_health_payload(force))
+        elif path == "/api/learn":
+            self._json(_learn_payload())
         else:
             self._json({"ok": False, "error": "not found"}, HTTPStatus.NOT_FOUND)
 
@@ -382,7 +493,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or not self._token_ok() or not self._origin_ok():
             self._json({"ok": False, "error": "forbidden"}, HTTPStatus.FORBIDDEN)
             return
-        if urlparse(self.path).path != "/api/action":
+        path = urlparse(self.path).path
+        if path not in {"/api/action", "/api/learn/dismiss"}:
             self._json({"ok": False, "error": "not found"}, HTTPStatus.NOT_FOUND)
             return
         length = int(self.headers.get("Content-Length") or 0)
@@ -390,6 +502,13 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             payload = {}
+        if path == "/api/learn/dismiss":
+            domain = str(payload.get("domain") or "")
+            if not domain:
+                self._json({"ok": False, "error": "missing domain"}, HTTPStatus.BAD_REQUEST)
+                return
+            self._json(_dismiss_candidate(domain))
+            return
         action = payload.get("action") or (parse_qs(urlparse(self.path).query).get("action") or [""])[0]
         self._json(_run_action(str(action)))
 

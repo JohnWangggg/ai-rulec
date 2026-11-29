@@ -1,0 +1,173 @@
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import tempfile
+
+from ai_rulec import learn, ui
+from unittest import mock
+
+SAMPLE_REPORT = {
+    "version": 1,
+    "generated_at": "2026-02-01T10:00:00+0800",
+    "configured": True,
+    "available": True,
+    "reason": None,
+    "summary": {"candidates": 2, "samples": 3},
+    "candidates": [
+        {
+            "domain": "cdn-claude-x.example.com",
+            "apex": "example.com",
+            "services": ["claude"],
+            "matches": ["claude"],
+            "count": 2,
+            "first_seen": "2026-02-01T09:00:00+0800",
+            "last_seen": "2026-02-01T09:30:00+0800",
+            "sample_chains": [],
+            "sample_rules": [],
+        },
+        {
+            "domain": "api-gemini-x.example.net",
+            "apex": "example.net",
+            "services": ["gemini"],
+            "matches": ["gemini"],
+            "count": 7,
+            "first_seen": "2026-02-01T08:00:00+0800",
+            "last_seen": "2026-02-01T09:45:00+0800",
+            "sample_chains": [],
+            "sample_rules": [],
+        },
+    ],
+}
+
+
+class UiLearnApiTests(unittest.TestCase):
+    """End-to-end through the real HTTP handler, token and all."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.out = Path(self.tmp.name) / "out"
+        self.out.mkdir()
+        ui.Handler.token = "test-token"
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), ui.Handler)
+        self.server.daemon_threads = True
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.server_close)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        patcher = mock.patch.object(ui.paths, "resolve_out", return_value=self.out)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _get(self, path, token="test-token"):
+        url = self.base + path + ("&" if "?" in path else "?") + "token=" + token
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return response.status, json.loads(response.read().decode())
+
+    def _post(self, path, payload, token="test-token"):
+        url = self.base + path + "?token=" + token
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, json.loads(response.read().decode())
+
+    def _write_report(self, report=SAMPLE_REPORT):
+        (self.out / learn.LEARNED_FILE).write_text(
+            json.dumps(report, ensure_ascii=False), encoding="utf-8"
+        )
+
+    def test_missing_token_is_rejected(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._get("/api/learn", token="")
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_wrong_token_is_rejected_on_post(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/learn/dismiss", {"domain": "x.com"}, token="nope")
+        self.assertEqual(ctx.exception.code, 403)
+
+    def test_empty_state_without_suggestions_file(self):
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["missing"])
+        self.assertEqual(data["candidates"], [])
+
+    def test_candidates_sorted_by_count_descending(self):
+        self._write_report()
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["missing"])
+        self.assertTrue(data["available"])
+        domains = [item["domain"] for item in data["candidates"]]
+        self.assertEqual(domains, ["api-gemini-x.example.net", "cdn-claude-x.example.com"])
+
+    def test_dismiss_persists_and_hides_candidate(self):
+        self._write_report()
+        status, result = self._post("/api/learn/dismiss", {"domain": "api-gemini-x.example.net"})
+        self.assertEqual(status, 200)
+        self.assertTrue(result["ok"])
+
+        dismissed_file = self.out / learn.DISMISSED_FILE
+        self.assertTrue(dismissed_file.is_file())
+        stored = learn.load_dismissed(dismissed_file)
+        self.assertIn("api-gemini-x.example.net", stored)
+
+        _status, data = self._get("/api/learn")
+        domains = [item["domain"] for item in data["candidates"]]
+        self.assertEqual(domains, ["cdn-claude-x.example.com"])
+        self.assertEqual(data["dismissed"], 1)
+
+    def test_dismiss_rejects_invalid_domain(self):
+        _status, result = self._post("/api/learn/dismiss", {"domain": "not a domain!!"})
+        self.assertFalse(result["ok"])
+        self.assertIn("error", result)
+
+    def test_dismiss_missing_domain_is_bad_request(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/learn/dismiss", {})
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_unavailable_learner_state_is_reported(self):
+        report = dict(SAMPLE_REPORT, available=False, reason="external-controller unavailable")
+        report["candidates"] = []
+        self._write_report(report)
+        _status, data = self._get("/api/learn")
+        self.assertFalse(data["available"])
+        self.assertIn("unavailable", data["reason"])
+        self.assertEqual(data["candidates"], [])
+
+
+class DismissHelperTests(unittest.TestCase):
+    def test_roundtrip_and_normalization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / learn.DISMISSED_FILE
+            result = learn.dismiss_domain(path, "CDN-Claude-X.Example.COM.")
+            self.assertIn("cdn-claude-x.example.com", result)
+            self.assertEqual(learn.load_dismissed(path), result)
+
+    def test_load_dismissed_tolerates_missing_and_malformed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "nope.json"
+            self.assertEqual(learn.load_dismissed(missing), {})
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("not json", encoding="utf-8")
+            self.assertEqual(learn.load_dismissed(bad), {})
+
+    def test_dismiss_rejects_invalid_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                learn.dismiss_domain(Path(tmp) / "d.json", "!!!")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,7 +25,39 @@ from . import defaults, platforms
 from .packs import PackError, load_packs
 
 LEARNED_FILE = "learned-domains.json"
+DISMISSED_FILE = "learned-dismissed.json"
 MAX_SAMPLES = 5
+
+
+def load_dismissed(path: str | Path) -> dict[str, str]:
+    """Read the dismissed-domain map (domain -> ISO timestamp).
+
+    The file is operator-managed review state, not a cache: a missing or
+    malformed file simply means nothing has been dismissed yet.
+    """
+    data = _load_json(Path(path).expanduser())
+    dismissed = data.get("dismissed")
+    if not isinstance(dismissed, dict):
+        return {}
+    return {str(key): str(value) for key, value in dismissed.items()}
+
+
+def write_dismissed(path: str | Path, dismissed: dict[str, str]) -> None:
+    """Persist the dismissed-domain map atomically, next to the learned file."""
+    payload = {"version": 1, "dismissed": dict(sorted(dismissed.items()))}
+    _write_json(Path(path).expanduser(), payload)
+
+
+def dismiss_domain(path: str | Path, domain: str, *, now: str | None = None) -> dict[str, str]:
+    """Record one dismissed domain; returns the updated map."""
+    normalized = normalize_host(domain)
+    if not normalized:
+        raise ValueError(f"not a valid domain: {domain!r}")
+    target = Path(path).expanduser()
+    dismissed = load_dismissed(target)
+    dismissed.setdefault(normalized, now or _now())
+    write_dismissed(target, dismissed)
+    return dismissed
 
 # A tiny public-suffix heuristic.  This is not a replacement for the PSL; it only
 # keeps common second-level suffixes from producing useless one-label "apexes".
@@ -563,10 +595,11 @@ def sample_connections(
             except OSError as exc:
                 write_error = f"state: {type(exc).__name__}: {exc}"
 
+    dismissed = load_dismissed(output.parent / DISMISSED_FILE)
     public_candidates = [
         _public_candidate(candidates[key])
         for key in sorted(candidates)
-        if isinstance(candidates.get(key), dict)
+        if isinstance(candidates.get(key), dict) and key not in dismissed
     ]
     report: dict[str, Any] = {
         "version": 1,
