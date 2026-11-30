@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.23.2] - 2026-11-30
+
+修复 learn → adopt 闭环的断裂：净新域名采纳进 services.yaml 后不会出现在产物里。
+
+### Fixed
+
+- **curated 域名现在作为种子进入 catalog**（`catalog.py`）：此前 catalog 只从上游规则源的条目构建，`known_domains` 仅用于归属标注——`learn --snippet` 指引用户粘贴的净新域名（上游源没有，正是学习器存在的意义）会被整条流水线静默丢弃。现在 `services.yaml` 里 pin 的域名若不在任何来源中，以 `source: curated` 进入 catalog，走同一个 probe/emit 管道。已有来源覆盖的域名不受影响（不重复、不覆盖原 source）。2 个回归测试。
+- 首个真实战果：本机学习器发现 `production-copilot-host-westus3.webpubsub.azure.com`（catalog 只有 westus，实际连接是 westus3——GitHub Copilot 按地区变体部署），采纳后已进入 copilot provider 并应用到真实 profile。同案例中的 `copilot.tencent.com`（腾讯云代码助手，撞名假阳性）演示了 dismiss 机制的必要性。
+
+
 ## [0.23.1] - 2026-11-29
 
 learn 候选可以直接生成粘贴即用的 services.yaml 片段；PyPI 发布流水线就绪。

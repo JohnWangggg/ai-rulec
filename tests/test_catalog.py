@@ -181,3 +181,43 @@ class V2flyAttributeParsingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CuratedSeedTests(unittest.TestCase):
+    """A domain pinned in services.yaml must enter the catalog even when no
+    upstream source carries it — otherwise the learn -> adopt loop is a no-op."""
+
+    def _services(self):
+        return {
+            "copilot": {
+                "aliases": ["copilot"],
+                "known_domains": [
+                    "copilot.microsoft.com",  # present in sources below
+                    "production-copilot-host-westus3.webpubsub.azure.com",  # net-new
+                ],
+            }
+        }
+
+    def test_netnew_curated_domain_is_seeded_with_ownership(self):
+        rules = [
+            Rule(kind="domain", value="copilot.microsoft.com", source="src",
+                 path="p", lineno=1, service_hint=None),
+        ]
+        catalog, _coverage = build_catalog(rules, self._services(), {})
+        seeded = catalog["domains"].get(
+            "production-copilot-host-westus3.webpubsub.azure.com")
+        self.assertIsNotNone(seeded)
+        self.assertEqual(seeded["primary_service"], "copilot")
+        self.assertEqual(seeded["services"]["copilot"]["sources"], ["curated"])
+        self.assertIn("curated", {item["source"] for item in seeded["sources"]})
+
+    def test_source_backed_domain_keeps_original_source(self):
+        rules = [
+            Rule(kind="domain", value="copilot.microsoft.com", source="src",
+                 path="p", lineno=1, service_hint=None),
+        ]
+        catalog, _coverage = build_catalog(rules, self._services(), {})
+        entry = catalog["domains"]["copilot.microsoft.com"]
+        self.assertIn("src", {item["source"] for item in entry["sources"]})
+        # not duplicated or overridden by the curated seed
+        self.assertNotIn("curated", {item["source"] for item in entry["sources"]})

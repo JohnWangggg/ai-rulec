@@ -201,6 +201,31 @@ def build_catalog(
                 }
             )
 
+    # Curated seeds: a domain pinned in services.yaml known_domains is a human
+    # assertion of ownership. Upstream sources lag behind reality (the whole
+    # reason the learn -> adopt loop exists), so a curated domain absent from
+    # every source must still enter the catalog or adoption is a no-op.
+    for domain, service in sorted(known):
+        if domain in domains:
+            continue
+        entry = entry_for(domain)
+        entry["sources"].append(
+            {
+                "source": "curated",
+                "path": "services.yaml",
+                "lineno": 0,
+                "hint": service,
+                "set": None,
+            }
+        )
+        role = classify_role(domain)
+        entry["roles"][role] += 1
+        slot = entry["services"].setdefault(
+            service, {"hints": set(), "sources": set(), "roles": Counter()}
+        )
+        slot["sources"].add("curated")
+        slot["roles"][role] += 1
+
     # Finalize domain entries: shared / multi-service / confidence / flags.
     for domain, entry in domains.items():
         services_for_domain = sorted(entry["services"])
