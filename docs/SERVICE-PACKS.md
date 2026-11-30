@@ -54,7 +54,9 @@ services:
 | `known_processes` | 否 | 编译为 `PROCESS-NAME` 规则（mihomo classical provider）；同时作为 `learn` 的进程归因证据 |
 | `probes` | 否 | 出口可达性检查；不参与规则文本生成 |
 
-`PROCESS-NAME` 是进程级规则，不按目的域名收窄：可执行名命中后，该进程的所有连接都会按对应规则组处理。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。
+`PROCESS-NAME` 本身是进程级规则，不按目的域名收窄：一旦规则被评估到且可执行名命中，该连接就按对应规则组处理。ai-rulec 的 mihomo 产物刻意让所有服务的精确域名先评估，因此进程规则实际表现为“域名未覆盖后的进程级兜底”；在这个兜底范围内，该进程去往未知目的地的所有连接都会命中。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。
+
+mihomo 的进程匹配还有两个容易误解的语义：`PROCESS-NAME` 使用大小写不敏感的精确匹配；`strict` 模式不是启动时静态扫描规则表，而是**进程规则被实际评估到时才查询进程**，且每条连接只尝试一次。sing-box 与 Surge 的 `process_name` / `PROCESS-NAME` 都是大小写敏感精确匹配，因此同一份目录里有意义地保留 `ChatGPT` / `chatgpt` / `.exe` 变体；不要为了 mihomo 的 EqualFold 提前去重。ai-rulec 的 mihomo 产物先把所有服务的 domain provider 评估完，再评估 classical provider（其中含进程/ASN/CIDR），所以已被域名精确覆盖的连接可能根本没有 `process` 字段；继续下坠的未知连接反而会触发查询，正好为 `learn` 提供漏网证据。`find-process-mode: off` 会让进程规则与进程证据都失效，`always` 更完整但有额外查询成本。
 
 探针只支持两种形态：
 
@@ -117,7 +119,7 @@ ai-rulec build --pack ai,dev   # 两个 pack 合并编译
 ### 域名归属取舍
 
 - **`ghcr.io` 归 `homebrew`，不归 `github`**：ghcr.io 是 GitHub Container Registry，但 brew 的 bottle 全部经 ghcr.io 分发，是开发机上最高频的 ghcr 流量来源；而 `github` 服务的定位是 git/网页/API 出口。把 `ghcr.io` 放进任一方都会造成“另一半”流量漏出，选择 homebrew 是因为 docker 用户拉取 ghcr 镜像时通常已有自己的 registry 出口策略。域名只能归属一个服务（重复会生成重复规则），这是刻意的单选。
-- **`git` 进程同时出现在 `github` 与 `gitlab`**：进程规则无法按目的地区分，`git` 操作无论连哪个托管方都走同一出口语义，重复是有意的；`PROCESS-NAME,git` 在合并编译时会出现在两个 provider 中，客户端匹配结果一致（都走 DEV 父组之下的出口），不构成冲突。
+- **`git` 进程同时出现在 `github` 与 `gitlab`**：这是面向“未知 git 主机也保持 DEV 出口语义”的宽松兜底，不是精确服务归因。mihomo 产物现在先评估所有域名、再评估进程规则，因此 `gitlab.com` 会先命中 `gitlab-domain`，不会再被排在前面的 `PROCESS-NAME,git` / `github` 抢走；但若目的地不在任何服务域名表内，进程规则仍按 provider 顺序命中，不能把先命中的 github/gitlab 当作真实托管方证据。sing-box、Surge、Tower 与 FlClash 输出目前仍是合并 classical 规则集顺序评估，跨服务共享进程名时尤其不要依赖先后顺序表达精确语义。
 - **`plugins.gradle.org` 归 `maven`**：它是 Gradle Plugin Portal 而非 Maven Central，但 Gradle 构建对两者的依赖解析是同一个出口语义，进程名单里又有 `gradle`，因此并入 `maven` 服务而不是单建服务。
 - **mirrors 不在范围**：`crates`/`maven`/`homebrew` 等均未纳入各地区镜像（如 tuna、aliyun），镜像由用户本地环境选择，不属于“主流工具链官方出口”。
 - `golang.org` 同时是 Go 官网与 `golang.org/x/...` 模块的 meta-import 主机，归入 `goproxy`；`go.dev` 是官方下载与文档域。
@@ -152,6 +154,12 @@ proxy-groups:
     proxies: [DEV-github, DEV-npm, DIRECT]
 
 rules:
+  # 第一阶段：所有服务的域名集合，避免后续 broad 进程规则抢占精确域名
+  - RULE-SET,openai-domain,AI-openai
+  - RULE-SET,anthropic-domain,AI-anthropic
+  - RULE-SET,github-domain,DEV-github
+  - RULE-SET,npm-domain,DEV-npm
+  # 第二阶段：classical 集合（域名 + PROCESS-NAME + ASN/CIDR）
   - RULE-SET,openai,AI-openai
   - RULE-SET,anthropic,AI-anthropic
   - RULE-SET,github,DEV-github
@@ -159,7 +167,7 @@ rules:
   - MATCH,DIRECT
 ```
 
-每个服务仍然对应一组 provider（域名 + classical/进程），provider 名就是服务 id；`RULE-SET,<service>,<PREFIX>-<service>` 把 provider 接到服务组，父组把服务组收拢成一个可整体切换的出口。合并时先列 AI 组，再列 dev 组，最后是各自父组。
+每个服务对应两个 mihomo provider：`<service>-domain` 是 behavior=domain 的纯域名集合，`<service>` 是 behavior=classical 的完整集合。两阶段顺序让更具体的域名证据先赢；只有域名全部未命中时才进入进程/ASN/CIDR 兜底。父组把服务组收拢成一个可整体切换的出口。合并时先列 AI 组，再列 dev 组，最后是各自父组。
 
 ## Pack 不改变什么
 

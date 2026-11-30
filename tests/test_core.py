@@ -186,6 +186,41 @@ class MergeTests(unittest.TestCase):
                 second["rules"].count("RULE-SET,openai,AI-openai"), 1
             )
 
+    def test_merge_replaces_domain_first_generated_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta_dir = make_meta_dir(root)
+            meta = meta_config()
+            meta["rule-providers"]["openai-domain"] = {
+                "type": "file",
+                "behavior": "domain",
+                "path": "./AI-Rules/openai.domain.yaml",
+            }
+            meta["rules"] = [
+                "RULE-SET,openai-domain,AI-openai",
+                "RULE-SET,openai,AI-openai",
+            ]
+            kwargs = {
+                "target": "PROXY",
+                "providers_dir": str(meta_dir / "AI-Rules"),
+                "output_dir": str(meta_dir),
+            }
+            first, _ = merge_profile(base_config(), meta, **kwargs)
+            second, report = merge_profile(
+                first, meta, replace_existing=True, **kwargs
+            )
+            self.assertEqual(report["rules_removed"], 2)
+            self.assertEqual(
+                second["rules"].count("RULE-SET,openai-domain,AI-openai"), 1
+            )
+            self.assertEqual(
+                second["rules"].count("RULE-SET,openai,AI-openai"), 1
+            )
+            self.assertLess(
+                second["rules"].index("RULE-SET,openai-domain,AI-openai"),
+                second["rules"].index("RULE-SET,openai,AI-openai"),
+            )
+
     def test_reserved_target_and_provider_collision(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -274,6 +309,21 @@ class EgressTests(unittest.TestCase):
         self.assertEqual(
             find_profile_auto_switch_exit_targets(profile),
             [{"group": "EDGE-openai", "target": "自动选择", "type": "load-balance"}],
+        )
+
+    def test_existing_profile_scanner_detects_domain_stage_rule(self) -> None:
+        profile = base_config()
+        profile["proxy-groups"] += [
+            {"name": "自动选择", "type": "url-test", "proxies": ["PROXY"]},
+            {"name": "AI-openai", "type": "select", "proxies": ["自动选择", "DIRECT"]},
+        ]
+        profile["rules"] = [
+            "RULE-SET,openai-domain,AI-openai",
+            "MATCH,DIRECT",
+        ]
+        self.assertEqual(
+            find_profile_auto_switch_exit_targets(profile),
+            [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
         )
 
     def test_existing_profile_scanner_ignores_unrelated_ruleset_groups(self) -> None:

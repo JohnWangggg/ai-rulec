@@ -520,15 +520,19 @@ def verify_outputs(
             continue
         behavior = str(provider.get("behavior", "classical"))
         for line in payload:
-            if not isinstance(line, str) or not line.startswith(ALLOWED_PREFIXES):
+            if not isinstance(line, str):
                 errors.append(f"provider {name}: invalid rule {line!r}")
                 continue
-            if behavior == "domain" and not line.startswith(
-                ("DOMAIN,", "DOMAIN-SUFFIX,", "DOMAIN-KEYWORD,")
-            ):
-                errors.append(
-                    f"provider {name}: {behavior} behavior cannot contain {line!r}"
-                )
+            if behavior == "domain":
+                # behavior=domain consumes mihomo domain-set syntax. Classical
+                # text such as DOMAIN-SUFFIX,example.com is accepted by YAML
+                # but can never match a real hostname. Generated providers use
+                # +.example.com to preserve exact+subdomain suffix semantics.
+                if not line.startswith("+.") or "," in line or "/" in line:
+                    errors.append(f"provider {name}: invalid domain-set entry {line!r}")
+                continue
+            if not line.startswith(ALLOWED_PREFIXES):
+                errors.append(f"provider {name}: invalid rule {line!r}")
 
     groups = meta.get("proxy-groups", []) if isinstance(meta, dict) else []
     group_names = {g.get("name") for g in groups if isinstance(g, dict)}

@@ -81,10 +81,16 @@ def parse_target_map(items: list[str] | None) -> dict[str, str]:
 
 def _is_generated_rule(rule: str, prefixes: set[str]) -> bool:
     parts = [part.strip() for part in rule.split(",")]
-    return (
-        len(parts) == 3
-        and parts[0] == "RULE-SET"
-        and any(parts[2] == f"{prefix}-{parts[1]}" for prefix in prefixes)
+    if len(parts) != 3 or parts[0] != "RULE-SET":
+        return False
+    provider, target = parts[1], parts[2]
+    services = {provider}
+    if provider.endswith("-domain"):
+        services.add(provider[:-7])
+    return any(
+        target == f"{prefix}-{service}"
+        for prefix in prefixes
+        for service in services
     )
 
 
@@ -172,7 +178,8 @@ def find_profile_auto_switch_exit_targets(
         parts = [part.strip() for part in str(rule).split(",")]
         if len(parts) != 3 or parts[0].upper() != "RULE-SET":
             continue
-        service, target = parts[1], parts[2]
+        provider, target = parts[1], parts[2]
+        service = provider[:-7] if provider.endswith("-domain") else provider
         if (
             target in seen
             or target == service

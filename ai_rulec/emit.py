@@ -51,8 +51,13 @@ def _provider_lines(
     behavior: str,
     asn_mode: str = "keep",
 ) -> list[str]:
-    lines = [f"DOMAIN-SUFFIX,{domain}" for domain in summary.get("domains", [])]
-    if behavior == "classical":
+    if behavior == "domain":
+        # mihomo behavior=domain expects domain-set entries, not classical
+        # rule text. "+." is the exact+subdomain form, matching the semantics
+        # of the DOMAIN-SUFFIX entries in the classical provider.
+        lines = [f"+.{domain}" for domain in summary.get("domains", [])]
+    else:
+        lines = [f"DOMAIN-SUFFIX,{domain}" for domain in summary.get("domains", [])]
         lines.extend(
             f"PROCESS-NAME,{process}" for process in summary.get("processes", [])
         )
@@ -176,7 +181,8 @@ def emit_all(
 
     artifacts: dict[str, str] = {}
     provider_entries: dict[str, Any] = {}
-    rule_lines: list[str] = []
+    domain_rule_lines: list[str] = []
+    classical_rule_lines: list[str] = []
     excluded: dict[str, dict[str, list[str]]] = {}
     service_names: list[str] = []
     tower_summaries: dict[str, dict[str, Any]] = {}
@@ -242,7 +248,17 @@ def emit_all(
                 "format": "yaml",
                 "path": f"./AI-Rules/{service}.domain.yaml",
             }
-            rule_lines.append(f"RULE-SET,{service},{group_names[service]}")
+            # Evaluate every service's domain set before any classical set.
+            # Classical sets also contain PROCESS-NAME rules; without this
+            # two-phase order a broad process match in an earlier service can
+            # shadow a later service's exact domain rule (for example git ->
+            # github hiding gitlab.com). Domain rules are more specific, so
+            # they must win before process-level fallback routing is tried.
+            if summary.get("domains"):
+                domain_rule_lines.append(
+                    f"RULE-SET,{service}-domain,{group_names[service]}"
+                )
+            classical_rule_lines.append(f"RULE-SET,{service},{group_names[service]}")
 
         if "sing-box" in formats:
             sb_path = os.path.join(singbox_dir, f"{service}.json")
@@ -258,6 +274,8 @@ def emit_all(
                     surge_list_text(service, summary, generated_at, "classical", asn_mode)
                 )
             artifacts[_rel(surge_path, outdir)] = _sha256(surge_path)
+
+    rule_lines = domain_rule_lines + classical_rule_lines
 
     if "sing-box" in formats:
         singbox_config: dict[str, Any] = {

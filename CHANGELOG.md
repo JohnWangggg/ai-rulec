@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- **mihomo domain provider 语法与规则优先级修正**：此前 `*.domain.yaml` 把 `DOMAIN-SUFFIX,...` classical 文本写进 behavior=domain provider；mihomo 的 domain-set 并不按 rule 文本解析，这类条目永远不会匹配真实域名。现在纯域名 provider 使用 `+.example.com`（exact + subdomain，等价于 `DOMAIN-SUFFIX` 语义）。生成的 mihomo 规则也改为两阶段：先评估所有 `<service>-domain`，再评估 `<service>` classical——broad `PROCESS-NAME` 不能再抢先遮住其他服务的精确域名（真实例子：`git` 进程访问 `gitlab.com` 先被 github provider 抢走）；仅含进程、没有域名的服务跳过空的 domain 阶段。`apply` 幂等清理与 `status` 风险扫描同步识别 `<service>-domain` 规则，`verify` 会拒绝 domain behavior 中的 classical 文本。新增 6 个回归测试。
 - **curated `known_processes` 现在真正进入 catalog 与 classical provider**：此前 `known_processes` 只用于给上游进程规则做归属，若上游源没有对应 `PROCESS-NAME` 条目，服务目录里显式 pin 的进程名会被整条流水线静默丢弃，和 `SERVICE-PACKS.md` 承诺的编译语义不一致。现在 curated 进程名以 `source: curated` 播种（同一服务/进程不重复；跨服务有意重叠仍保留），进入 coverage、严格模式摘要、mihomo classical provider、sing-box/Surge/Tower 输出；domain-only provider 仍不含进程规则。新增 4 个回归测试（含端到端 emit 断言）。
 - **curated `known_domains` 现在优先于品牌别名归属**：此前 `_owner_from_domain()` 先匹配 aliases，`copilot.tencent.com` 会因第一个 label 撞上 GitHub Copilot 的 bare alias `copilot` 而被误归属，即使它已明确 pin 在 CodeBuddy 的 `known_domains`；现在显式 curated suffix 先赢，再退到品牌别名。修复 v0.23.2 真实案例中的腾讯 CodeBuddy / GitHub Copilot 撞名假阳性，并保留 bare alias 首 label 锚定防误伤语义。新增归属优先级回归测试，并在 AI pack 目录测试中断言 CodeBuddy 不复用 `copilot` alias。
 

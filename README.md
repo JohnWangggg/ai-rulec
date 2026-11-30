@@ -102,7 +102,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `service` | 后台看护服务（launchd / systemd user / 计划任务） | `install` / `status` / `uninstall` |
 | `ui` | 本地 Web 控制台 | `--port`、`--no-open` |
 
-`build --formats`：`mihomo`（默认）/ `sing-box` / `surge` / `tower` / `flclash` / `all`。
+`build --formats`：`mihomo`（默认）/ `sing-box` / `surge` / `tower` / `flclash` / `all`。mihomo 产物采用两阶段规则：先评估所有 `<service>-domain` 纯域名集合，再评估 `<service>` classical 集合，避免 broad `PROCESS-NAME` 抢先遮住其他服务的精确域名（例如 `git` 先把 `gitlab.com` 错送进 github）。
 
 ### Service Packs
 
@@ -153,7 +153,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 - 探针只做 DNS/TLS/HTTP 可达性，不做账号/区域级验证；`mihomo -t` 只验证配置可加载，不验证路由语义
 - 后台服务只管规则和缓存的生命周期，不会替你点 FlClash 的启动按钮
 - 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若 AI/DEV 组直接引用自动切换组，`apply` / `status` 会告警但不替你改写订阅组；嵌套在 selector 里的自动组无法静态判定
-- `PROCESS-NAME` 是**进程级**而不是目的地级规则：可执行名命中后，该进程的所有连接都会按对应规则组处理；dev pack 为保持工具链出口一致有意使用它，自定义服务时应优先写精确 CLI 可执行名，谨慎加入共享运行时
+- `PROCESS-NAME` 是**进程级**而不是目的地级规则：规则被评估到且命中后，不按目的域名再收窄。mihomo 产物已用 domain-first 两阶段让精确域名优先，因此它是域名未覆盖后的进程级兜底；sing-box / Surge / Tower / FlClash 仍按合并规则集顺序评估，跨服务共享进程名不代表精确归因。dev pack 为保持工具链出口一致有意使用它，自定义服务时应优先写精确 CLI 可执行名，谨慎加入共享运行时
 
 ## 开发与测试
 

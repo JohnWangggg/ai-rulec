@@ -141,6 +141,46 @@ class MihomoGroupTypeTests(unittest.TestCase):
         self.assertEqual(report["checks"].get("dangerous_exit_groups"), [])
 
 
+class MihomoDomainProviderSyntaxTests(unittest.TestCase):
+    def _write_domain_provider(self, directory: str, payload: list[str]) -> None:
+        rules_dir = os.path.join(directory, "AI-Rules")
+        with open(os.path.join(rules_dir, "openai.domain.yaml"), "w", encoding="utf-8") as fh:
+            yaml.safe_dump({"payload": payload}, fh)
+        for filename in ("mihomo-meta.yaml", "mihomo-config.yaml"):
+            path = os.path.join(directory, filename)
+            with open(path, encoding="utf-8") as fh:
+                data = yaml.safe_load(fh)
+            data["rule-providers"]["openai-domain"] = {
+                "type": "file",
+                "behavior": "domain",
+                "format": "yaml",
+                "path": "./AI-Rules/openai.domain.yaml",
+            }
+            data["rules"].insert(0, "RULE-SET,openai-domain,AI-openai")
+            with open(path, "w", encoding="utf-8") as fh:
+                yaml.safe_dump(data, fh)
+
+    def test_plus_dot_domainset_entries_are_valid(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            _write_mihomo_outdir(directory, _select_groups())
+            self._write_domain_provider(directory, ["+.openai.com"])
+            report = verify_outputs(directory, COVERAGE)
+            self.assertFalse(
+                any("invalid domain-set entry" in error for error in report["errors"]),
+                report["errors"],
+            )
+
+    def test_classical_rule_text_is_invalid_in_domain_behavior(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            _write_mihomo_outdir(directory, _select_groups())
+            self._write_domain_provider(directory, ["DOMAIN-SUFFIX,openai.com"])
+            report = verify_outputs(directory, COVERAGE)
+            self.assertTrue(
+                any("invalid domain-set entry" in error for error in report["errors"]),
+                report["errors"],
+            )
+
+
 class SingboxOutboundTypeTests(unittest.TestCase):
     def _report(self, outbounds: list[dict]) -> dict:
         with tempfile.TemporaryDirectory() as directory:

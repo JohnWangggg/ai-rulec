@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import yaml
+
 from ai_rulec.catalog import build_catalog
 from ai_rulec.emit import emit_all
 from ai_rulec.models import Rule
@@ -316,3 +318,57 @@ class CuratedSeedTests(unittest.TestCase):
             )
         self.assertIn("PROCESS-NAME,copilot-helper", classical)
         self.assertNotIn("PROCESS-NAME,copilot-helper", domain_only)
+        # behavior=domain providers use mihomo's domain-set syntax, not
+        # classical RULE text. "+." preserves DOMAIN-SUFFIX semantics:
+        # the exact host and every subdomain both match.
+        self.assertIn("- +.copilot.microsoft.com", domain_only)
+        self.assertNotIn("DOMAIN-SUFFIX,", domain_only)
+
+    def test_process_only_service_skips_empty_domain_stage(self):
+        services = {
+            "helper": {
+                "aliases": [],
+                "known_domains": [],
+                "known_processes": ["helper-cli"],
+            }
+        }
+        catalog, coverage = build_catalog([], services, {})
+        with tempfile.TemporaryDirectory() as raw:
+            emit_all(catalog, coverage, services, raw, formats=("mihomo",))
+            config = yaml.safe_load(
+                (Path(raw) / "mihomo-config.yaml").read_text(encoding="utf-8")
+            )
+        self.assertEqual(
+            config["rules"],
+            ["RULE-SET,helper,AI-helper", "MATCH,DIRECT"],
+        )
+
+    def test_mihomo_rules_are_domain_first_then_classical(self):
+        services = {
+            "github": {
+                "aliases": [],
+                "known_domains": ["github.com"],
+                "known_processes": ["git"],
+            },
+            "gitlab": {
+                "aliases": [],
+                "known_domains": ["gitlab.com"],
+                "known_processes": ["git"],
+            },
+        }
+        catalog, coverage = build_catalog([], services, {})
+        with tempfile.TemporaryDirectory() as raw:
+            emit_all(catalog, coverage, services, raw, formats=("mihomo",))
+            config = yaml.safe_load(
+                (Path(raw) / "mihomo-config.yaml").read_text(encoding="utf-8")
+            )
+        self.assertEqual(
+            config["rules"],
+            [
+                "RULE-SET,github-domain,AI-github",
+                "RULE-SET,gitlab-domain,AI-gitlab",
+                "RULE-SET,github,AI-github",
+                "RULE-SET,gitlab,AI-gitlab",
+                "MATCH,DIRECT",
+            ],
+        )
