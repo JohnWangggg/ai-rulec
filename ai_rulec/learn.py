@@ -240,6 +240,114 @@ def brand_matches(
     return {service: sorted(values) for service, values in matches.items()}
 
 
+# Process names that are general-purpose runtimes or transports.  They are
+# useful context, but must not by themselves turn every unrelated host they
+# contact into a service-domain candidate.
+_PROCESS_ONLY_BLOCKLIST = {
+    "bash",
+    "bun",
+    "deno",
+    "dotnet",
+    "fish",
+    "git",
+    "java",
+    "node",
+    "nodejs",
+    "perl",
+    "php",
+    "python",
+    "python3",
+    "ruby",
+    "sh",
+    "zsh",
+}
+
+
+def process_basename(value: Any) -> str:
+    """Return the executable basename from mihomo's process or processPath."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip().strip('"')
+    if not text:
+        return ""
+    text = text.replace("\\", "/").rstrip("/")
+    if not text:
+        return ""
+    return text.rsplit("/", 1)[-1].strip()
+
+
+def observed_processes(metadata: dict[str, Any]) -> list[str]:
+    """Ordered unique executable basenames observed on one connection.
+
+    ``processPath`` is used only to recover the executable basename; the full
+    path is deliberately never retained because it commonly contains a user
+    home directory or other local layout details.
+    """
+    if not isinstance(metadata, dict):
+        return []
+    result: list[str] = []
+    seen: set[str] = set()
+    for key in ("process", "processPath"):
+        base = process_basename(metadata.get(key))
+        folded = base.lower()
+        if base and folded not in seen:
+            seen.add(folded)
+            result.append(base)
+    return result
+
+
+def _process_key(value: Any) -> str:
+    """Canonical process key: case-insensitive, with Windows .exe noise removed."""
+    base = process_basename(value).lower()
+    if base.endswith(".exe"):
+        base = base[:-4]
+    return base
+
+
+def process_matches(
+    metadata: dict[str, Any], services: dict[str, dict[str, Any]]
+) -> dict[str, list[str]]:
+    """Return service -> curated process names matching this connection.
+
+    Matching is exact on the executable basename, case-insensitively, with a
+    Windows ``.exe`` suffix treated as platform noise.  When a catalog lists
+    both ``codex`` and ``codex.exe``, the exact observed spelling wins so the
+    evidence does not claim that two variants were seen at once.
+    """
+    observed = observed_processes(metadata)
+    if not observed:
+        return {}
+    exact_keys = {item.lower() for item in observed}
+    canonical_keys = {_process_key(item) for item in observed}
+    matches: dict[str, list[str]] = {}
+    for service, cfg in services.items():
+        selected: dict[str, tuple[str, bool]] = {}
+        order: list[str] = []
+        for configured in cfg.get("known_processes") or []:
+            text = str(configured).strip()
+            key = _process_key(text)
+            if not key or key not in canonical_keys:
+                continue
+            exact = process_basename(text).lower() in exact_keys
+            if key not in order:
+                order.append(key)
+            if key not in selected or (exact and not selected[key][1]):
+                selected[key] = (text, exact)
+        hits = [selected[key][0] for key in order if key in selected]
+        if hits:
+            matches[str(service)] = hits
+    return matches
+
+
+def _process_only_allowed(matches: dict[str, list[str]]) -> bool:
+    keys = {
+        _process_key(process)
+        for values in matches.values()
+        for process in values
+    }
+    return bool(keys) and not keys.issubset(_PROCESS_ONLY_BLOCKLIST)
+
+
 def _chains(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -275,7 +383,14 @@ def connections_from_payload(payload: Any) -> list[dict[str, Any]]:
 def analyze_connections(
     payload: Any, services: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, dict[str, Any]], dict[str, int]]:
-    """Extract fallback-routed, brand-looking host observations from one sample."""
+    """Extract fallback-routed host observations from one sample.
+
+    Hostname brand evidence remains primary.  Curated process evidence can
+    attribute an otherwise unbranded host (for example a CDN endpoint) to a
+    service, but broad runtimes such as ``node`` are context only: otherwise
+    every application interpreted by that runtime would pollute the review
+    queue.  Full process paths are never retained.
+    """
     connections = connections_from_payload(payload)
     stats = {
         "connections": len(connections),
@@ -284,6 +399,9 @@ def analyze_connections(
         "covered_chain": 0,
         "covered_domain": 0,
         "candidates": 0,
+        "process_present": 0,
+        "process_matched": 0,
+        "process_evidence": 0,
     }
     observations: dict[str, dict[str, Any]] = {}
     for connection in connections:
@@ -293,6 +411,12 @@ def analyze_connections(
         host = normalize_host(metadata.get("host"))
         chains = _chains(connection.get("chains"))
         rule = str(connection.get("rule") or "")
+        processes = observed_processes(metadata)
+        process_hits = process_matches(metadata, services) if processes else {}
+        if processes:
+            stats["process_present"] += 1
+        if process_hits:
+            stats["process_matched"] += 1
         if not host:
             stats["ignored"] += 1
             continue
@@ -306,8 +430,22 @@ def analyze_connections(
         if covered_by_known_domain(host, services):
             stats["covered_domain"] += 1
             continue
+
         matches = brand_matches(host, services)
-        if not matches:
+        candidate_services: set[str] = set()
+        evidence: set[str] = set()
+        if matches:
+            # Brand text is more specific than the executable happened to be:
+            # Claude Code running as node must not make every Claude hostname
+            # an npm candidate merely because dev's npm service owns node.
+            candidate_services.update(matches)
+            evidence.add("brand")
+            if set(matches) & set(process_hits):
+                evidence.add("process")
+        elif process_hits and _process_only_allowed(process_hits):
+            candidate_services.update(process_hits)
+            evidence.add("process")
+        if not candidate_services:
             stats["ignored"] += 1
             continue
 
@@ -318,13 +456,20 @@ def analyze_connections(
                 "apex": apex_domain(host),
                 "services": set(),
                 "matches": set(),
+                "processes": set(),
+                "process_matches": set(),
+                "evidence": set(),
                 "sample_chains": [],
                 "sample_rules": [],
             },
         )
-        entry["services"].update(matches)
+        entry["services"].update(candidate_services)
+        entry["evidence"].update(evidence)
         for values in matches.values():
             entry["matches"].update(values)
+        entry["processes"].update(processes)
+        for values in process_hits.values():
+            entry["process_matches"].update(values)
         if chains and chains not in entry["sample_chains"]:
             entry["sample_chains"].append(chains)
             del entry["sample_chains"][MAX_SAMPLES:]
@@ -333,6 +478,9 @@ def analyze_connections(
             del entry["sample_rules"][MAX_SAMPLES:]
 
     stats["candidates"] = len(observations)
+    stats["process_evidence"] = sum(
+        1 for entry in observations.values() if "process" in entry["evidence"]
+    )
     return observations, stats
 
 
@@ -366,6 +514,9 @@ def merge_observations(
                 "count": 0,
                 "first_seen": now,
                 "last_seen": now,
+                "processes": [],
+                "process_matches": [],
+                "evidence": [],
                 "sample_chains": [],
                 "sample_rules": [],
             }
@@ -378,6 +529,12 @@ def merge_observations(
             _merge_unique_list(current.setdefault("services", []), service, limit=20)
         for match in sorted(observation.get("matches") or []):
             _merge_unique_list(current.setdefault("matches", []), match, limit=20)
+        for process in sorted(observation.get("processes") or []):
+            _merge_unique_list(current.setdefault("processes", []), process, limit=20)
+        for process in sorted(observation.get("process_matches") or []):
+            _merge_unique_list(current.setdefault("process_matches", []), process, limit=20)
+        for evidence in sorted(observation.get("evidence") or []):
+            _merge_unique_list(current.setdefault("evidence", []), evidence, limit=5)
         for chains in observation.get("sample_chains") or []:
             _merge_unique_list(current.setdefault("sample_chains", []), chains)
         for rule in observation.get("sample_rules") or []:
@@ -527,6 +684,9 @@ def _public_candidate(entry: dict[str, Any]) -> dict[str, Any]:
         "apex": str(entry.get("apex") or ""),
         "services": sorted(str(item) for item in entry.get("services") or []),
         "matches": sorted(str(item) for item in entry.get("matches") or []),
+        "processes": sorted(str(item) for item in entry.get("processes") or []),
+        "process_matches": sorted(str(item) for item in entry.get("process_matches") or []),
+        "evidence": sorted(str(item) for item in entry.get("evidence") or []),
         "count": int(entry.get("count") or 0),
         "first_seen": entry.get("first_seen"),
         "last_seen": entry.get("last_seen"),
@@ -583,6 +743,9 @@ def sample_connections(
         "covered_chain": 0,
         "covered_domain": 0,
         "candidates": 0,
+        "process_present": 0,
+        "process_matched": 0,
+        "process_evidence": 0,
     }
     new_candidates = 0
     available = False
@@ -647,6 +810,9 @@ def sample_connections(
             "last_covered_chain": int(last_stats.get("covered_chain") or 0),
             "last_covered_domain": int(last_stats.get("covered_domain") or 0),
             "last_ignored": int(last_stats.get("ignored") or 0),
+            "last_process_present": int(last_stats.get("process_present") or 0),
+            "last_process_matched": int(last_stats.get("process_matched") or 0),
+            "last_process_evidence": int(last_stats.get("process_evidence") or 0),
         },
         "candidates": public_candidates,
     }
@@ -705,6 +871,19 @@ def render_snippet(
             f" last={item.get('last_seen') or '-'}"
             f" apex={item.get('apex') or '-'}"
         )
+        kinds = sorted(str(kind) for kind in item.get("evidence") or [] if kind)
+        if kinds:
+            evidence += f" via={'+'.join(kinds)}"
+        process_hits = [
+            re.sub(r"\s+", " ", str(process)).strip()
+            for process in item.get("process_matches") or []
+        ]
+        process_hits = [process for process in process_hits if process]
+        if process_hits:
+            shown = process_hits[:3]
+            evidence += " proc=" + ",".join(shown)
+            if len(process_hits) > len(shown):
+                evidence += ",…"
         if len(names) > 1:
             evidence += f" also_matches={','.join(names[1:])}"
         lines.append((primary, domain, evidence))

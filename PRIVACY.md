@@ -17,7 +17,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 ## 会写哪些本地数据
 
 - `.sources/`：上游仓库副本（已 gitignore）。
-- `out*/`：catalog、coverage、规则产物、lock（已 gitignore）。
+- `out*/`：catalog、coverage、规则产物、lock（已 gitignore）。学习报告 `learned-domains.json` 还会包含候选域名、命中次数/时间、示例链路和进程可执行名 basename；完整 `processPath`（可能含用户目录）不会被写入。
 - FlClash/Hiddify/Surge 配置目录中的备份、`AI-Rules/`、watch state、日志。
 - **状态目录**（`AI_RULEC_STATE` 可覆盖，否则 `ai-rulec/` 位于平台状态根下）：
   - macOS：`~/.local/state/ai-rulec/`（遵循 `XDG_STATE_HOME`）

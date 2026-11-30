@@ -102,6 +102,10 @@ class UiLearnApiTests(unittest.TestCase):
         self.assertTrue(data["missing"])
         self.assertEqual(data["candidates"], [])
 
+    def test_page_contains_process_evidence_column(self):
+        self.assertIn("<th>证据</th>", ui.PAGE)
+        self.assertIn("evidenceText", ui.PAGE)
+
     def test_candidates_sorted_by_count_descending(self):
         self._write_report()
         status, data = self._get("/api/learn")

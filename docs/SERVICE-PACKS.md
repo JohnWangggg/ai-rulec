@@ -51,7 +51,7 @@ services:
 | `display_name` | 是 | 报告与文档中的名称 |
 | `aliases` | 否 | 来源匹配、用户输入归一化 |
 | `known_domains` | 是 | 编译为 `DOMAIN-SUFFIX` 规则 |
-| `known_processes` | 否 | 编译为 `PROCESS-NAME` 规则（mihomo classical provider） |
+| `known_processes` | 否 | 编译为 `PROCESS-NAME` 规则（mihomo classical provider）；同时作为 `learn` 的进程归因证据 |
 | `probes` | 否 | 出口可达性检查；不参与规则文本生成 |
 
 `PROCESS-NAME` 是进程级规则，不按目的域名收窄：可执行名命中后，该进程的所有连接都会按对应规则组处理。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。

@@ -331,7 +331,7 @@ padding:12px;overflow:auto;max-height:260px;font-size:12px;white-space:pre-wrap}
 
 <h3>学习候选 <span class="pill" id="learn-at">–</span></h3>
 <div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。确认后点「复制采纳片段」，手动合入 config/services.yaml 并「重建规则」；本控制台不直接改规则。「忽略」后该域名不再出现在列表中。</div>
-<table><thead><tr><th>域名</th><th>候选服务</th><th>次数</th><th>首见</th><th>末见</th><th></th></tr></thead><tbody id="learned"></tbody></table>
+<table><thead><tr><th>域名</th><th>候选服务</th><th>证据</th><th>次数</th><th>首见</th><th>末见</th><th></th></tr></thead><tbody id="learned"></tbody></table>
 <div style="margin-top:8px"><button id="copy-snippet" disabled>复制采纳片段</button></div>
 <pre id="snippet" style="display:none"></pre>
 
@@ -386,6 +386,15 @@ async function loadHealth(force=false) {
     || '<tr><td colspan="3" style="color:var(--muted)">无可检查的 agent</td></tr>';
 }
 const shortTime = (s) => s ? String(s).replace('T', ' ').slice(0, 16) : '–';
+const evidenceText = (c) => {
+  const kinds = c.evidence || [];
+  const parts = [];
+  if (kinds.includes('brand')) parts.push('品牌');
+  if (kinds.includes('process')) parts.push('进程');
+  const procs = (c.processes || []).slice(0, 2);
+  if (procs.length) parts.push(procs.join(', '));
+  return parts.join(' · ') || '–';
+};
 async function loadLearn() {
   const r = await api('/api/learn');
   const d = await r.json();
@@ -401,18 +410,19 @@ async function loadLearn() {
   }
   $('learn-hint').style.display = items.length ? '' : 'none';
   if (d.missing) {
-    $('learned').innerHTML = '<tr><td colspan="6" style="color:var(--muted)">还没有学习数据：学习器随后台看护采样后自动生成 learned-domains.json。</td></tr>';
+    $('learned').innerHTML = '<tr><td colspan="7" style="color:var(--muted)">还没有学习数据：学习器随后台看护采样后自动生成 learned-domains.json。</td></tr>';
     return;
   }
   if (d.available === false && !items.length) {
-    $('learned').innerHTML = `<tr><td colspan="6" style="color:var(--muted)">学习器当前不可用：${esc(d.reason || '未知原因')}</td></tr>`;
+    $('learned').innerHTML = `<tr><td colspan="7" style="color:var(--muted)">学习器当前不可用：${esc(d.reason || '未知原因')}</td></tr>`;
     return;
   }
   $('learned').innerHTML = items.map((c) =>
     `<tr><td class="tag">${esc(c.domain)}</td><td class="tag">${esc((c.services || []).join(', '))}</td>` +
+    `<td class="sub">${esc(evidenceText(c))}</td>` +
     `<td>${esc(c.count)}</td><td class="sub">${esc(shortTime(c.first_seen))}</td><td class="sub">${esc(shortTime(c.last_seen))}</td>` +
     `<td><button data-dismiss="${esc(c.domain)}">忽略</button></td></tr>`).join('')
-    || '<tr><td colspan="6" style="color:var(--muted)">暂无候选 — 目前没有疑似漏网的 AI 域名。</td></tr>';
+    || '<tr><td colspan="7" style="color:var(--muted)">暂无候选 — 目前没有疑似漏网的 AI 域名。</td></tr>';
   document.querySelectorAll('button[data-dismiss]').forEach((b) =>
     b.addEventListener('click', () => dismiss(b.dataset.dismiss)));
 }

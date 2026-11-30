@@ -121,9 +121,11 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 ### 漏网域名学习（`learn`）
 
-教程都在教「看连接日志手动补域名」。watch 每轮从 mihomo `/connections` 采样，把走了 DIRECT/MATCH 但命中服务品牌关键词的域名累计进 `out/learned-domains.json`——只建议、不改规则，是否采纳由你决定。外控未配置时安静降级。
+教程都在教「看连接日志手动补域名」。watch 每轮从 mihomo `/connections` 采样，把走了 DIRECT/MATCH 的疑似服务域名累计进 `out/learned-domains.json`——只建议、不改规则，是否采纳由你决定。外控未配置时安静降级。
 
-确认候选后，`ai-rulec learn --snippet` 会生成可粘贴的 services.yaml 片段；本地控制台的「复制采纳片段」按钮生成同一片段。`config/services.yaml` 是整文件覆盖语义，片段必须手动合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。
+归因分两层：主机名品牌命中优先；若主机名不含品牌，但连接的可执行名精确命中服务目录的 `known_processes`，进程证据可以把无品牌 CDN 主机归到对应服务。`node` / `python` / `git` 这类共享运行时只作为上下文，不会单独归因，避免把所有 Node 应用都误记成 npm。报告只保留进程 basename，不保留完整 `processPath`；mihomo 没提供进程字段时自动退回品牌证据。
+
+确认候选后，`ai-rulec learn --snippet` 会生成可粘贴的 services.yaml 片段；本地控制台的「复制采纳片段」按钮生成同一片段。片段注释会带上 `via=brand/process` 与命中进程。`config/services.yaml` 是整文件覆盖语义，片段必须手动合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。进程归因候选也可能是进程规则尚未重建/apply 的信号：若想整进程统一出口，先确认 `known_processes` 已进产物；只有想按主机名精细放行时才采纳域名。
 
 ## 各客户端写入方式
 

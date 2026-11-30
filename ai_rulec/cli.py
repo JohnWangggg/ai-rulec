@@ -832,6 +832,9 @@ def _learn(args: argparse.Namespace) -> int:
                 "last_covered_chain": 0,
                 "last_covered_domain": 0,
                 "last_ignored": 0,
+                "last_process_present": 0,
+                "last_process_matched": 0,
+                "last_process_evidence": 0,
             },
             "candidates": [],
         }
@@ -856,9 +859,16 @@ def _learn(args: argparse.Namespace) -> int:
         print(f"api:     {report['controller']}")
     for item in report.get("candidates") or []:
         services = ",".join(item.get("services") or []) or "-"
+        evidence = "+".join(str(kind) for kind in item.get("evidence") or [] if kind)
+        processes = ",".join(str(process) for process in (item.get("processes") or [])[:2])
+        details = ""
+        if evidence:
+            details += f" via={evidence}"
+        if processes:
+            details += f" proc={processes}"
         print(
             f"  {item.get('domain'):<42} {services:<14} "
-            f"count={item.get('count', 0):<4} last={item.get('last_seen') or '-'}"
+            f"count={item.get('count', 0):<4} last={item.get('last_seen') or '-'}{details}"
         )
     if count:
         print("review these candidates before adding them to services.yaml; nothing was changed")

@@ -20,6 +20,7 @@ from ai_rulec.learn import (
     analyze_connections,
     discover_controller,
     fetch_connections,
+    process_matches,
     read_suggestions,
     render_snippet,
     sample_connections,
@@ -139,6 +140,98 @@ class AnalyzeConnectionsTests(unittest.TestCase):
         self.assertEqual(observations, {})
         self.assertEqual(stats["covered_domain"], 1)
 
+    def _process_services(self) -> dict:
+        return {
+            "anthropic": {
+                "aliases": ["anthropic", "claude"],
+                "known_domains": ["claude.ai"],
+                "known_processes": ["claude", "claude.exe"],
+            },
+            "openai": {
+                "aliases": ["openai"],
+                "known_domains": ["openai.com"],
+                "known_processes": ["codex", "Codex.exe"],
+            },
+            "npm": {
+                "aliases": ["npm"],
+                "known_domains": ["registry.npmjs.org"],
+                "known_processes": ["node", "npm"],
+            },
+        }
+
+    def test_process_path_basename_attributes_unbranded_host(self) -> None:
+        payload = {
+            "connections": [
+                {
+                    "metadata": {
+                        "host": "cdn-unbranded.example.com",
+                        "process": "",
+                        "processPath": "C:\\Users\\example\\Claude\\claude.exe",
+                    },
+                    "chains": ["DIRECT"],
+                    "rule": "",
+                }
+            ]
+        }
+        observations, stats = analyze_connections(payload, self._process_services())
+        entry = observations["cdn-unbranded.example.com"]
+        self.assertEqual(entry["services"], {"anthropic"})
+        self.assertEqual(entry["evidence"], {"process"})
+        self.assertEqual(entry["processes"], {"claude.exe"})
+        self.assertEqual(entry["process_matches"], {"claude.exe"})
+        self.assertEqual(stats["process_present"], 1)
+        self.assertEqual(stats["process_matched"], 1)
+        self.assertEqual(stats["process_evidence"], 1)
+
+    def test_process_exact_spelling_wins_over_case_variant(self) -> None:
+        matches = process_matches(
+            {"process": "codex.exe", "processPath": "C:\\Tools\\codex.exe"},
+            self._process_services(),
+        )
+        self.assertEqual(matches["openai"], ["Codex.exe"])
+
+    def test_brand_evidence_wins_over_unrelated_runtime_process(self) -> None:
+        payload = {
+            "connections": [
+                {
+                    "metadata": {
+                        "host": "assets.openai-dev.net",
+                        "process": "node",
+                        "processPath": "/usr/local/bin/node",
+                    },
+                    "chains": ["DIRECT"],
+                    "rule": "",
+                }
+            ]
+        }
+        observations, _stats = analyze_connections(payload, self._process_services())
+        entry = observations["assets.openai-dev.net"]
+        self.assertEqual(entry["services"], {"openai"})
+        self.assertEqual(entry["evidence"], {"brand"})
+        # The runtime is still useful context, but it must not add npm as a
+        # candidate service merely because node is npm's curated process.
+        self.assertEqual(entry["processes"], {"node"})
+        self.assertEqual(entry["process_matches"], {"node"})
+
+    def test_generic_runtime_is_not_process_only_attribution(self) -> None:
+        payload = {
+            "connections": [
+                {
+                    "metadata": {
+                        "host": "unbranded-runtime.example.net",
+                        "process": "node",
+                        "processPath": "/usr/local/bin/node",
+                    },
+                    "chains": ["DIRECT"],
+                    "rule": "",
+                }
+            ]
+        }
+        observations, stats = analyze_connections(payload, self._process_services())
+        self.assertEqual(observations, {})
+        self.assertEqual(stats["process_matched"], 1)
+        self.assertEqual(stats["process_evidence"], 0)
+
 
 class ConnectionsHandler(BaseHTTPRequestHandler):
     authorization: str | None = None
@@ -239,6 +332,56 @@ class SampleAggregationTests(unittest.TestCase):
             self.assertNotIn("test-secret", output.read_text(encoding="utf-8"))
             self.assertNotIn("test-secret", state.read_text(encoding="utf-8"))
 
+    def test_process_evidence_is_persisted_without_full_process_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = write_config(root, {"external-controller": "127.0.0.1:9090"})
+            state = root / "watch-state.json"
+            output = root / LEARNED_FILE
+            services = {
+                "anthropic": {
+                    "aliases": ["claude"],
+                    "known_domains": ["claude.ai"],
+                    "known_processes": ["claude"],
+                }
+            }
+
+            home_path = "/Users" + "/local-home/Applications/Claude.app/Contents/MacOS/claude"
+
+            def fake_fetch(url: str, *, secret: str | None = None, timeout: float = 1.5) -> dict:
+                return {
+                    "connections": [
+                        {
+                            "metadata": {
+                                "host": "cdn-unbranded.example.com",
+                                "process": "",
+                                "processPath": home_path,
+                            },
+                            "chains": ["DIRECT"],
+                            "rule": "",
+                        }
+                    ]
+                }
+
+            report = sample_connections(
+                config,
+                state_path=state,
+                out_path=output,
+                services=services,
+                fetcher=fake_fetch,
+            )
+            candidate = report["candidates"][0]
+            self.assertEqual(candidate["services"], ["anthropic"])
+            self.assertEqual(candidate["evidence"], ["process"])
+            self.assertEqual(candidate["processes"], ["claude"])
+            self.assertEqual(candidate["process_matches"], ["claude"])
+            self.assertEqual(report["summary"]["last_process_present"], 1)
+            self.assertEqual(report["summary"]["last_process_matched"], 1)
+            self.assertEqual(report["summary"]["last_process_evidence"], 1)
+            for text in (output.read_text(encoding="utf-8"), state.read_text(encoding="utf-8")):
+                self.assertNotIn(home_path, text)
+                self.assertNotIn("Claude.app", text)
+
     def test_controller_failure_degrades_without_raise(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -323,6 +466,43 @@ class LearnCliTests(unittest.TestCase):
             report = json.loads(stdout.getvalue())
             self.assertFalse(report["available"])
             self.assertEqual(report["candidates"], [])
+
+    def test_human_output_includes_process_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = {
+                "version": 1,
+                "generated_at": "2026-01-01T00:00:00+0000",
+                "config": None,
+                "controller": "http://127.0.0.1:9090",
+                "configured": True,
+                "available": True,
+                "reason": None,
+                "summary": {"candidates": 1, "samples": 1},
+                "candidates": [
+                    {
+                        "domain": "cdn-unbranded.example.com",
+                        "apex": "example.com",
+                        "services": ["anthropic"],
+                        "matches": [],
+                        "processes": ["claude"],
+                        "process_matches": ["claude"],
+                        "evidence": ["process"],
+                        "count": 1,
+                        "first_seen": "2026-01-01T00:00:00+0000",
+                        "last_seen": "2026-01-01T00:01:00+0000",
+                        "sample_chains": [],
+                        "sample_rules": [],
+                    }
+                ],
+            }
+            (root / LEARNED_FILE).write_text(json.dumps(report), encoding="utf-8")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = cli.main(["learn", "--out", str(root)])
+            self.assertEqual(code, 0)
+            self.assertIn("via=process", stdout.getvalue())
+            self.assertIn("proc=claude", stdout.getvalue())
 
 
 class WatchLearningIntegrationTests(unittest.TestCase):
@@ -435,6 +615,14 @@ class RenderSnippetTest(unittest.TestCase):
         self.assertEqual(len(entries), 1)
         self.assertIn("  anthropic:", out)
         self.assertNotIn("  openai:", out)
+
+    def test_process_evidence_is_noted_in_comment(self):
+        candidate = self._candidate("cdn-unbranded.example.com", ["anthropic"])
+        candidate["evidence"] = ["process"]
+        candidate["process_matches"] = ["claude"]
+        out = render_snippet({"candidates": [candidate]}, self._services())
+        self.assertIn("via=process", out)
+        self.assertIn("proc=claude", out)
 
     def test_empty_or_malformed_candidates(self):
         self.assertEqual(render_snippet({"candidates": []}, self._services()), "")
