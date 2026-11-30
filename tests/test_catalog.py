@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from ai_rulec.catalog import build_catalog
+from ai_rulec.emit import emit_all
 from ai_rulec.models import Rule
 
 SERVICES = {
@@ -255,3 +258,61 @@ class CuratedSeedTests(unittest.TestCase):
         self.assertIn("src", {item["source"] for item in entry["sources"]})
         # not duplicated or overridden by the curated seed
         self.assertNotIn("curated", {item["source"] for item in entry["sources"]})
+
+    def test_netnew_curated_process_is_seeded_with_ownership(self):
+        services = self._services()
+        services["copilot"]["known_processes"] = ["copilot-helper"]
+        catalog, coverage = build_catalog([], services, {})
+        seeded = [
+            item for item in catalog["processes"]
+            if item["value"] == "copilot-helper"
+        ]
+        self.assertEqual(len(seeded), 1)
+        self.assertEqual(seeded[0]["service"], "copilot")
+        self.assertEqual(seeded[0]["source"], "curated")
+        self.assertEqual(coverage["services"]["copilot"]["processes"], ["copilot-helper"])
+        self.assertEqual(coverage["services"]["copilot"]["process_count"], 1)
+
+    def test_source_backed_process_is_not_duplicated_by_curated_seed(self):
+        services = self._services()
+        services["copilot"]["known_processes"] = ["copilot-helper"]
+        rules = [
+            Rule(kind="process", value="copilot-helper", source="src",
+                 path="p", lineno=1, service_hint="copilot"),
+        ]
+        catalog, coverage = build_catalog(rules, services, {})
+        matches = [
+            item for item in catalog["processes"]
+            if item["value"] == "copilot-helper" and item["service"] == "copilot"
+        ]
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]["source"], "src")
+        self.assertEqual(coverage["services"]["copilot"]["process_count"], 1)
+
+    def test_same_curated_process_can_be_seeded_for_two_services(self):
+        services = {
+            "github": {"aliases": [], "known_domains": [], "known_processes": ["git"]},
+            "gitlab": {"aliases": [], "known_domains": [], "known_processes": ["git"]},
+        }
+        catalog, coverage = build_catalog([], services, {})
+        owners = sorted(
+            item["service"] for item in catalog["processes"] if item["value"] == "git"
+        )
+        self.assertEqual(owners, ["github", "gitlab"])
+        self.assertEqual(coverage["services"]["github"]["processes"], ["git"])
+        self.assertEqual(coverage["services"]["gitlab"]["processes"], ["git"])
+
+    def test_curated_process_reaches_classical_provider_not_domain_provider(self):
+        services = self._services()
+        services["copilot"]["known_processes"] = ["copilot-helper"]
+        catalog, coverage = build_catalog([], services, {})
+        with tempfile.TemporaryDirectory() as raw:
+            emit_all(catalog, coverage, services, raw, formats=("mihomo",))
+            classical = (Path(raw) / "AI-Rules" / "copilot.yaml").read_text(
+                encoding="utf-8"
+            )
+            domain_only = (Path(raw) / "AI-Rules" / "copilot.domain.yaml").read_text(
+                encoding="utf-8"
+            )
+        self.assertIn("PROCESS-NAME,copilot-helper", classical)
+        self.assertNotIn("PROCESS-NAME,copilot-helper", domain_only)

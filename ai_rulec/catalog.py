@@ -229,6 +229,35 @@ def build_catalog(
         slot["sources"].add("curated")
         slot["roles"][role] += 1
 
+    # Curated process names are part of the service contract too: SERVICE-PACKS
+    # documents known_processes as compiling to PROCESS-NAME rules.  Seed them
+    # even when upstream sources omit process rules; otherwise that explicit
+    # service contract never reaches the generated providers.  Their presence
+    # can also make mihomo perform process lookup, which downstream analysis
+    # relies on.  Duplicates across
+    # services remain intentional (git can belong to both github and gitlab),
+    # but the same service/value pair is seeded only once.
+    existing_processes = {
+        (item["service"], item["value"])
+        for item in processes
+        if item.get("service")
+    }
+    for service, cfg in sorted(services.items()):
+        for process in cfg.get("known_processes") or []:
+            value = str(process).strip()
+            if not value or (service, value) in existing_processes:
+                continue
+            processes.append(
+                {
+                    "value": value,
+                    "service": service,
+                    "source": "curated",
+                    "path": "services.yaml",
+                    "lineno": 0,
+                }
+            )
+            existing_processes.add((service, value))
+
     # Finalize domain entries: shared / multi-service / confidence / flags.
     for domain, entry in domains.items():
         services_for_domain = sorted(entry["services"])

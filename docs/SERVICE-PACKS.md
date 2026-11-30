@@ -54,6 +54,8 @@ services:
 | `known_processes` | 否 | 编译为 `PROCESS-NAME` 规则（mihomo classical provider） |
 | `probes` | 否 | 出口可达性检查；不参与规则文本生成 |
 
+`PROCESS-NAME` 是进程级规则，不按目的域名收窄：可执行名命中后，该进程的所有连接都会按对应规则组处理。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。
+
 探针只支持两种形态：
 
 | `type` | 键 | 说明 |
