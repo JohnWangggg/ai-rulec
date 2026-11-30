@@ -330,6 +330,51 @@ def _runtime_config(profile_file: Path) -> Path | None:
     return None
 
 
+def reload_core_for_profile(
+    profile_path: str | Path, *, timeout: float = 5.0
+) -> dict[str, Any]:
+    """Best-effort reload of the running mihomo core after an apply.
+
+    The reload makes the core re-read provider files, so freshly copied
+    AI-Rules payloads take effect without waiting for the client.  Scope is
+    deliberately narrow: when the runtime config.yaml itself lacks the AI
+    groups (first-time apply or the client regenerated it from an unpatched
+    profile), only the client can regenerate it — the ``waiting_for_config``
+    watch state covers that path.  Never raises; the result dict carries
+    ``reloaded`` plus either ``controller`` or ``reason``.
+    """
+    result: dict[str, Any] = {"reloaded": False, "controller": None, "reason": None}
+    try:
+        profile_file = Path(profile_path).expanduser().resolve()
+    except OSError:
+        profile_file = Path(profile_path).expanduser()
+    config_file = _runtime_config(profile_file)
+    if not config_file:
+        result["reason"] = "runtime config.yaml not found"
+        return result
+    try:
+        from .learn import discover_controller, put_config_reload
+
+        controller = discover_controller(config_file)
+        if not controller.get("configured") or not controller.get("supported"):
+            result["reason"] = str(
+                controller.get("reason") or "external-controller is not configured"
+            )
+            return result
+        put_config_reload(
+            str(controller["url"]),
+            path=str(config_file),
+            secret=controller.get("secret"),
+            timeout=timeout,
+        )
+    except Exception as exc:  # noqa: BLE001 - reload is strictly best-effort
+        result["reason"] = f"{type(exc).__name__}: {exc}"
+        return result
+    result["reloaded"] = True
+    result["controller"] = controller.get("url")
+    return result
+
+
 def _resolve_provider_path(raw: str, home: Path) -> Path:
     path = Path(raw).expanduser()
     if not path.is_absolute():

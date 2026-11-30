@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.23.3] - 2026-11-30
+
+apply / watch reapply 后自动重载 mihomo 核心，新规则立即生效。
+
+### Added
+
+- **核心自动重载**（`reload_core_for_profile`）：apply 写入成功后，若运行时 config.yaml 配置了 external-controller，自动 `PUT /configs?force=true`——核心重新读取 provider 文件，新采纳的域名立即生效，不再需要等客户端手动重载。watch 的无人值守 reapply 同样接入（这正是它最需要的场景：恢复规则不重载等于没恢复）。已有连接不受 reload 影响。降级路径完备：无 runtime config / 无 controller / 连接拒绝 / HTTP 错误全部安静降级为输出提示，绝不影响 apply 本身；`apply --no-reload` 可关闭。实机验证：`core: reloaded via http://127.0.0.1:9090`，重载后 westus3 连接当场切换 `RuleSet copilot → AI-copilot` 链。4 个新测试。
+- 边界如实说明：runtime config.yaml 本身缺 AI 组时（首次 apply 或客户端刚用未打补丁的 profile 重新生成）reload 帮不上——只有客户端能重新生成 config.yaml，该路径仍由 watch 的 `waiting_for_config` 状态覆盖。
+
+
 ## [0.23.2] - 2026-11-30
 
 修复 learn → adopt 闭环的断裂：净新域名采纳进 services.yaml 后不会出现在产物里。

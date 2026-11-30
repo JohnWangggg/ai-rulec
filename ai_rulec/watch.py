@@ -38,6 +38,7 @@ from .profile import (
     _runtime_config,
     _sha256,
     apply_profile,
+    reload_core_for_profile,
     discover_profiles,
     doctor_profile,
     inspect_profile,
@@ -581,6 +582,15 @@ def _reconcile_once(
             )
             if not result["ok"]:
                 result["errors"].append("mihomo validation failed after reapply")
+            else:
+                reload = reload_core_for_profile(
+                    applied.get("output") or str(profile_file)
+                )
+                result["core_reload"] = reload
+                if not reload.get("reloaded"):
+                    result["warnings"].append(
+                        f"core reload skipped: {reload.get('reason')}"
+                    )
     else:
         result["action"] = "config_missing_ai"
         result["ok"] = False

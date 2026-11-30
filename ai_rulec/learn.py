@@ -486,6 +486,33 @@ def fetch_connections(
     return payload
 
 
+def put_config_reload(
+    base_url: str,
+    *,
+    path: str,
+    secret: str | None = None,
+    timeout: float = 5.0,
+) -> None:
+    """Ask mihomo to reload the running config, re-reading provider files.
+
+    Existing connections survive the reload; only the rule/provider state is
+    refreshed.  Raises on transport/HTTP errors — callers decide how graceful
+    they need to be.
+    """
+    url = base_url.rstrip("/") + "/configs?force=true"
+    body = json.dumps({"path": path}).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method="PUT",
+        headers={"Content-Type": "application/json"},
+    )
+    if secret:
+        request.add_header("Authorization", f"Bearer {secret}")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        response.read()
+
+
 def _error_reason(exc: Exception) -> str:
     if isinstance(exc, urllib.error.HTTPError):
         if exc.code in {401, 403}:

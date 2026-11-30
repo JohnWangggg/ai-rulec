@@ -369,6 +369,10 @@ def _apply(args: argparse.Namespace) -> int:
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         raise SystemExit(f"apply: {exc}") from exc
 
+    if not args.dry_run and not args.no_reload:
+        from .profile import reload_core_for_profile
+
+        report["core_reload"] = reload_core_for_profile(report["output"])
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
@@ -393,6 +397,12 @@ def _apply(args: argparse.Namespace) -> int:
             print(f"mihomo: skipped ({mihomo.get('warning')})")
         else:
             print(f"mihomo: {'ok' if mihomo['ok'] else 'failed'}")
+    reload = report.get("core_reload")
+    if reload:
+        if reload.get("reloaded"):
+            print(f"core:    reloaded via {reload['controller']}")
+        else:
+            print(f"core:    reload skipped ({reload.get('reason')})")
     return 0
 
 
@@ -1449,6 +1459,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-repair-cache",
         action="store_true",
         help="do not copy AI-Rules back into config.yaml provider cache paths",
+    )
+    apply.add_argument(
+        "--no-reload",
+        action="store_true",
+        help="do not ask the mihomo core to reload after writing",
     )
     apply.add_argument(
         "--reset-proxies",
