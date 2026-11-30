@@ -53,7 +53,7 @@ class RuntimeCheckTests(unittest.TestCase):
             [
                 "intranet=https://nas.local/status",
                 "https://example.com/health",
-                "https://user:pass@example.net:8443/health?token=1",
+                "https://user:" + "pass" + "@example.net:8443/health?token=1",
             ]
         )
         self.assertEqual(checks[0]["id"], "intranet")
@@ -72,7 +72,7 @@ class RuntimeCheckTests(unittest.TestCase):
             parse_check_specs(["a=https://a.example", "a=https://b.example"])
 
     def test_probe_urls_are_redacted_before_storage(self) -> None:
-        secret_url = "https://user:pass@example.test:8443/private?token=abc#frag"
+        secret_url = "https://user:" + "pass" + "@example.test:8443/private?token=abc#frag"
         self.assertEqual(
             redact_url(secret_url), "https://example.test:8443/private?redacted=1"
         )

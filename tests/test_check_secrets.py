@@ -17,9 +17,14 @@ SPEC.loader.exec_module(scanner)
 class ScanTextTests(unittest.TestCase):
     def test_a_real_address_is_flagged(self) -> None:
         # Split so this fixture is not itself a scan hit in the repo/history.
-        address = "someone" + "@" + "example.com"
+        address = "someone" + "@" + "mail-example.com"
         hits = scanner.scan_text(f"mail: {address}", "x")
         self.assertTrue(any("email:" in hit for hit in hits))
+
+    def test_reserved_documentation_addresses_are_not_flagged(self) -> None:
+        for host in ("example.com", "example.net", "example.org", "service.test"):
+            address = "someone" + "@" + host
+            self.assertEqual(scanner.scan_text(f"mail: {address}", "x"), [])
 
     def test_a_github_noreply_address_is_not_flagged(self) -> None:
         hits = scanner.scan_text(

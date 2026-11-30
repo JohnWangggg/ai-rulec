@@ -41,6 +41,12 @@ PLACEHOLDER_VALUES = {
 }
 
 
+def _is_documentation_email(email: str) -> bool:
+    """Reserved documentation domains are fixtures, not deliverable identities."""
+    host = email.rsplit("@", 1)[-1].lower()
+    return host in {"example.com", "example.net", "example.org"} or host.endswith(".test")
+
+
 def _credential_value(match: re.Match) -> str:
     """The right-hand side of a credential-looking assignment."""
     return match.group(0).split("=", 1)[-1].split(":", 1)[-1].strip().strip("'\"")
@@ -69,8 +75,9 @@ def scan_text(text: str, where: str) -> list[str]:
                 continue
             # GitHub noreply addresses are meant to be published; flagging the
             # exact identity we rewrote the history to would be a false alarm.
-            if name == "email" and match.group(0).lower().endswith(
-                "@users.noreply.github.com"
+            if name == "email" and (
+                match.group(0).lower().endswith("@users.noreply.github.com")
+                or _is_documentation_email(match.group(0))
             ):
                 continue
             if name == "credential-assignment":
