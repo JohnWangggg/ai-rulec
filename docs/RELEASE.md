@@ -8,7 +8,7 @@
 - [x] 定位：AI 服务规则的编译器与生命周期层（见 [PROJECT.md](PROJECT.md)）
 - [x] 边界写清：不是节点商、不是 key 池、不是 MITM 产品、不是规则库
 
-当前版本：**0.23.3**（`ai_rulec/__init__.py` 的 `__version__`，`pyproject.toml` 动态读取）。最新已发布 tag 是 `v0.23.3`，完整历史以 `git tag --sort=-creatordate` 为准；`ui` / `service` / 跨平台安装器都已进入 CHANGELOG 并随 `v0.17.1` 发布。发布前先把本文的版本号、wheel 名和测试数与实际对齐。
+当前准备发布版本：**0.23.4**（`ai_rulec/__init__.py` 的 `__version__`，`pyproject.toml` 动态读取）。最新已发布 tag 以 `git tag --sort=-creatordate` 与 GitHub Releases 为准。每次发布前先把本文的版本号、wheel 名和测试数与实际对齐。
 
 ## 2. 文档
 
@@ -44,7 +44,7 @@ python3 -m venv /tmp/venv && /tmp/venv/bin/pip install /tmp/wheel/*.whl
 cd /tmp && /tmp/venv/bin/ai-rulec health --list
 ```
 
-- [x] wheel 构建通过（`ai_rulec-0.23.3-py3-none-any.whl`）
+- [x] wheel 构建通过（`ai_rulec-0.23.4-py3-none-any.whl`）
 - [x] 元数据含 `License: GPL-3.0-or-later`、`Project-URL`、`License-File`（`license = { text = ... }` 走的是 setuptools 65 兼容路径；要 `License-Expression` 需把构建要求提到 setuptools>=77）
 - [x] 内置 `ai_rulec/data/{services,agents,sources}.yaml`，脱离仓库可运行
 - [x] 仓库外的 `build` 给出可操作的 `SOURCE_ROOT` 提示（不是 traceback）
@@ -55,7 +55,7 @@ cd /tmp && /tmp/venv/bin/ai-rulec health --list
 ./scripts/check.sh          # compileall + unittest
 ```
 
-- [x] 全部单元测试通过（`unittest discover -s tests` 共发现 **309** 个用例；macOS 上少量用例由 `skipUnless` 跳过，Linux / Windows 专属用例在三平台 CI 矩阵各自执行）
+- [x] 全部单元测试通过（`unittest discover -s tests` 共发现 **351** 个用例；macOS 上少量用例由 `skipUnless` 跳过，Linux / Windows 专属用例在三平台 CI 矩阵各自执行）
 - [x] 真实 FlClash：AI 组与规则已合并进在用的订阅 profile（组数/规则数随订阅变化，实测 15 组 / 565 规则 / 22 providers 与 29 组 / 161 规则 / 60 providers 两种订阅均通过）、cache 全绿、`status --health` 7/7
 - [x] sing-box / Hiddify、Surge 在配置副本上端到端验证
 - [x] 三平台 CI 矩阵（`ubuntu-latest` / `windows-latest` / `macos-latest`，Python 3.11）：敏感信息扫描、`compileall`、`--help` 冒烟、`service describe --json`、`unittest discover`
@@ -69,10 +69,12 @@ cd /tmp && /tmp/venv/bin/ai-rulec health --list
 - [x] 安全：私密报告渠道、支持范围、范围内/外分类
 - [x] 免责：alpha；不担保；网络/出口/许可证由使用者自行确认
 
-## 7. 发布动作（未执行，需人工确认）
+## 7. 发布动作（需人工确认）
 
-- [x] `git tag v0.23.1` 推送到远端（`v0.16.0`–`v0.23.0` 已存在）
-- [x] GitHub Releases 附 wheel 与源码包（`v0.20.0` 起每版附带）
-- [x] PyPI 上传：走 trusted publishing（`v0.23.1` 已首发 https://pypi.org/project/ai-rulec/ ，干净 venv 实装实测通过）——流程说明：（`.github/workflows/publish-pypi.yml`，OIDC 免凭证）——一次性在 pypi.org 配置 pending publisher（项目名 ai-rulec / workflow publish-pypi.yml / environment pypi）+ GitHub 仓库创建 `pypi` environment，之后每次 Release 自动发布；无需本地 token。发布前再跑一次第 3、4 节
-- [x] 仓库开启 Private vulnerability reporting（2026-11-29 通过 API 开启，HTTP 204）
-- [ ] 确认内部审查报告的整改状态与本文的版本号一致
+每次发布执行以下动作；执行结果以 git tag、GitHub Releases 与 PyPI 的实际状态为准，不在本文手工维护一份容易过时的记录：
+
+1. 确认本节前面的扫描、测试、wheel 与干净 venv smoke 全部通过。
+2. `git tag v<version>` 并推送 tag。
+3. 创建 GitHub Release，附 wheel 与源码包。
+4. 确认 `publish-pypi.yml` 通过 trusted publishing 发布成功（OIDC，无需本地 token）；一次性环境配置见该 workflow 注释。
+5. 确认 PyPI 页面版本、GitHub Release 与 `ai_rulec.__version__` 三者一致。

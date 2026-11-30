@@ -176,7 +176,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 ```bash
 python3 scripts/check_secrets.py --history   # 敏感信息扫描（CI 同款）
-python3 -m unittest discover -s tests        # 全部单元测试（350）
+python3 -m unittest discover -s tests        # 全部单元测试（351）
 ./scripts/check.sh                           # compileall + unittest 封装
 ```
 

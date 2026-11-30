@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.23.4] - 2026-11-30
+
+verified apply 让配置改动具备前后运行时回归证据；mihomo domain provider 语义与优先级修正；学习闭环、进程证据、CodeBuddy 与出口风险检测同步落地。
+
 ### Added
 
-- **verified apply：改动前后运行时回归证据与可选自动回滚**：`apply --verify-runtime` 在写入前与核心 reload 后并行执行同一组有界 canary（generate204、海外网页、Claude trace、国内直连；`--runtime-check name=url` 可追加内网/关键业务 surface），输出 regressions / improvements / changed，出现明确 regression 时退出码为 1 并打印本次备份对应的精确 rollback 命令。`--auto-rollback` 隐含启用验证，regression 时优先恢复本次刚创建的 profile/rules 备份、reload 并采样 after-rollback。每次验证追加 meta 所在目录的 `runtime-history.jsonl`（通常是 build/out；POSIX 平台 0600），包含前后样本；probe/proxy URL 的 userinfo/query/fragment 落盘前脱敏，POSIX 平台权限限定用户本人；`--runtime-proxy` 支持 profile mixed-port / direct / 显式代理，`--runtime-timeout` 与 `--runtime-wait` 控制边界；核心未 reload 或 `--no-reload` 时结果降为 warning 并记录 limitation，因为 after 样本未必跑到新规则。UI 的「重新应用」现在默认走 verified apply，并新增运行时验证历史面板；`/api/runtime` 只返回摘要，不把自定义 probe URL 暴露给页面。新增 12 个单元/API 测试。
+- **verified apply：改动前后运行时回归证据与可选自动回滚**：`apply --verify-runtime` 在写入前与核心 reload 后并行执行同一组有界 canary（generate204、海外网页、Claude trace、国内网页；`--runtime-check name=url` 可追加内网/关键业务 surface），输出 regressions / improvements / changed，出现明确 regression 时退出码为 1 并打印本次备份对应的精确 rollback 命令。`--auto-rollback` 隐含启用验证，regression 时优先恢复本次刚创建的 profile/rules 备份、reload 并采样 after-rollback。每次验证追加 meta 所在目录的 `runtime-history.jsonl`（通常是 build/out；POSIX 平台 0600），包含前后样本；probe/proxy URL 的 userinfo/query/fragment 落盘前脱敏，POSIX 平台权限限定用户本人；`--runtime-proxy` 支持 profile mixed-port / direct / 显式代理，`--runtime-timeout` 与 `--runtime-wait` 控制边界；核心未 reload 或 `--no-reload` 时结果降为 warning 并记录 limitation，因为 after 样本未必跑到新规则。UI 的「重新应用」现在默认走 verified apply，并新增运行时验证历史面板；`/api/runtime` 只返回摘要，不把自定义 probe URL 暴露给页面。新增 12 个单元/API 测试。
 - **控制台学习候选可一键复制采纳片段**：新增 `/api/learn/snippet`，按当前未忽略候选实时渲染与 `learn --snippet` 相同的 services.yaml 片段；UI 增加「复制采纳片段」按钮，复制成功后提示必须手动合入现有 `config/services.yaml`（整文件覆盖语义）再重建。片段区域同时展示，clipboard 不可用时也能手动复制。3 个端到端 API 测试。
 - **apply / watch reapply 实时告警自动切换出口目标**：合并 profile 时检查生成的 AI/DEV 组直接引用的出口；若包含客户端侧 `url-test` / `fallback` / `load-balance` 组（包括 `--map` 指定、自动推断、以及 re-apply 时保留的旧出口），报告中新增 `dangerous_exit_targets` 并在人类输出打印 warning；watch 自动重放时同步提升到顶层 warnings。覆盖的是 artifact 级 `verify` 看不见的客户端目标组；只检查生成组直接列出的引用，嵌套在 selector 内的自动组仍无法静态判定。4 个回归测试。
 - **status 现在检查既有 profile 的自动切换出口风险**：`inspect_profile` 从现有 `RULE-SET,<service>,<prefix>-<service>` 反推生成 service 组（支持自定义 pack 前缀；规则缺失时回退内置 AI/DEV 命名），复用 merge 的出口类型检测；`status` / UI 读取同一 `profile_info.dangerous_exit_targets`，无需重新 apply 也能发现此前保留下来的 url-test/fallback/load-balance 引用。warning 文案与 apply/watch 完全复用，避免三处漂移。3 个回归测试。
@@ -17,6 +21,12 @@
 - **mihomo domain provider 语法与规则优先级修正**：此前 `*.domain.yaml` 把 `DOMAIN-SUFFIX,...` classical 文本写进 behavior=domain provider；mihomo 的 domain-set 并不按 rule 文本解析，这类条目永远不会匹配真实域名。现在纯域名 provider 使用 `+.example.com`（exact + subdomain，等价于 `DOMAIN-SUFFIX` 语义）。生成的 mihomo 规则也改为两阶段：先评估所有 `<service>-domain`，再评估 `<service>` classical——broad `PROCESS-NAME` 不能再抢先遮住其他服务的精确域名（真实例子：`git` 进程访问 `gitlab.com` 先被 github provider 抢走）；仅含进程、没有域名的服务跳过空的 domain 阶段。`apply` 幂等清理与 `status` 风险扫描同步识别 `<service>-domain` 规则，`verify` 会拒绝 domain behavior 中的 classical 文本。新增 6 个回归测试。
 - **curated `known_processes` 现在真正进入 catalog 与 classical provider**：此前 `known_processes` 只用于给上游进程规则做归属，若上游源没有对应 `PROCESS-NAME` 条目，服务目录里显式 pin 的进程名会被整条流水线静默丢弃，和 `SERVICE-PACKS.md` 承诺的编译语义不一致。现在 curated 进程名以 `source: curated` 播种（同一服务/进程不重复；跨服务有意重叠仍保留），进入 coverage、严格模式摘要、mihomo classical provider、sing-box/Surge/Tower 输出；domain-only provider 仍不含进程规则。新增 4 个回归测试（含端到端 emit 断言）。
 - **curated `known_domains` 现在优先于品牌别名归属**：此前 `_owner_from_domain()` 先匹配 aliases，`copilot.tencent.com` 会因第一个 label 撞上 GitHub Copilot 的 bare alias `copilot` 而被误归属，即使它已明确 pin 在 CodeBuddy 的 `known_domains`；现在显式 curated suffix 先赢，再退到品牌别名。修复 v0.23.2 真实案例中的腾讯 CodeBuddy / GitHub Copilot 撞名假阳性，并保留 bare alias 首 label 锚定防误伤语义。新增归属优先级回归测试，并在 AI pack 目录测试中断言 CodeBuddy 不复用 `copilot` alias。
+
+### Verification
+
+- 全套单元测试 **351 个通过，2 个跳过**；三平台 CI（Ubuntu / Windows / macOS）通过。
+- 临时目录真实 `apply --verify-runtime` 端到端 smoke：备份、前后采样、runtime warning limitation、`runtime-history.jsonl` 写入均符合预期。
+- `python3 scripts/check_secrets.py --history`：0 命中；UI 内嵌 JavaScript 通过 `node --check`。
 
 ## [0.23.3] - 2026-11-30
 
