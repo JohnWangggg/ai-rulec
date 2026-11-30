@@ -64,7 +64,7 @@ def display_path(value: object) -> str | None:
         except (OSError, RuntimeError):
             pass
         return str(raw)
-    return "~" if not str(relative) or str(relative) == "." else "~/" + str(relative)
+    return "~" if not str(relative) or str(relative) == "." else "~/" + relative.as_posix()
 
 
 def _redact_home_text(value: str) -> str:
