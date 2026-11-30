@@ -29,7 +29,7 @@
 - 🩺 **一致性审计**（`health --consistency`）：同一服务多域名分别抓出口 IP，偏离域名直接点名——这是**漏分流规则的铁证**，也是本项目独有的检测（竞对检测工具都是浏览器视角，看不到 CLI agent 的出口）
 - 🔍 **漏网学习**（`learn`）：watch 采样 mihomo `/connections`，把走了 DIRECT/MATCH 的疑似 AI 域名攒成候选清单——把「看连接日志手动补域名」这件苦差自动化
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 直接告警
-- 📚 **per-CLI 代理知识库**：7 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
+- 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
 - 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态、一键 apply / 修复 / 回滚
 
 > **它不是什么**：不是规则仓库（仓库不含第三方规则文件），不提供代理节点或订阅，不托管 API Key。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
@@ -68,7 +68,7 @@ ai-rulec watch --latest --interval 5 --health           # 常驻看护
 常用自查命令：
 
 ```bash
-ai-rulec status --latest --health    # 一条命令看全链路：profile/缓存/端口/watch/7 个 agent 连通性
+ai-rulec status --latest --health    # 一条命令看全链路：profile/缓存/端口/watch/8 个 agent 连通性
 ai-rulec health --consistency        # 出口一致性 / IPv6 / DNS / 时区 四项审计
 ai-rulec learn                       # 查看自动学到的疑似漏网 AI 域名候选
 ai-rulec ui                          # 打开本地网页控制台

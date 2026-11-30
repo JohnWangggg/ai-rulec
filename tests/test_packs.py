@@ -24,6 +24,9 @@ class LoadPacksTests(unittest.TestCase):
         self.assertEqual(packs["ai"]["prefix"], "AI")
         self.assertIn("openai", services)
         self.assertIn("meta", services)
+        self.assertIn("codebuddy", services)
+        self.assertIn("copilot.tencent.com", services["codebuddy"]["known_domains"])
+        self.assertNotIn("copilot", services["codebuddy"]["aliases"])
         self.assertTrue(all(item["pack"] == "ai" for item in services.values()))
 
     def test_ai_and_dev_merge_with_distinct_ids(self):

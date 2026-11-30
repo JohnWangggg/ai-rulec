@@ -22,6 +22,7 @@ CLI 程序（Node、Python、Go 写的都一样）**不会自动读系统代理*
 | Claude Code | `HTTPS_PROXY` `HTTP_PROXY` `NO_PROXY`（大小写均读） | ❌ 不支持 | `~/.claude/settings.json` 的 `env` 块 | 启动时 |
 | Codex CLI | `HTTPS_PROXY`（主）`ALL_PROXY`（回退）`NO_PROXY` | ⚠️ 不一致，建议用 http | `~/.codex/.env` | 启动时 |
 | Gemini CLI | `HTTPS_PROXY` `HTTP_PROXY` `NO_PROXY` | ❌ 写了直接报错 | 无 | 启动时 |
+| CodeBuddy Code | `HTTP_PROXY` `HTTPS_PROXY` `NO_PROXY`（大小写均读） | unknown | `~/.codebuddy/settings.json` 的 `env` 块 | 启动时 |
 | Antigravity | `HTTPS_PROXY` `HTTP_PROXY` `NO_PROXY`（agent 进程） | unknown | `http.proxy`（IDE，VS Code 式） | 启动时 |
 | Cursor | CLI: `HTTP_PROXY` `HTTPS_PROXY`（需 `NODE_USE_ENV_PROXY=1`） | unknown | `http.proxy`（编辑器） | 启动时 |
 | Windsurf | `HTTP_PROXY` `HTTPS_PROXY` | unknown | `http.proxy` / `codeium.proxy` | 启动时 |
@@ -94,6 +95,28 @@ gemini
 `Invalid URL protocol: the URL must start with http: or https:`**
 （[google-gemini/gemini-cli#6822](https://github.com/google-gemini/gemini-cli/issues/6822)）。
 只有 socks5 代理的话，用 Privoxy / http-proxy-to-socks 之类桥接成本地 HTTP 代理再指给它。
+
+### CodeBuddy Code（腾讯）
+
+官方明确支持 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，大小写都读；也可以写进
+`~/.codebuddy/settings.json` 的 `env` 块，让每个会话自动带上：
+
+```json
+{
+  "env": {
+    "HTTPS_PROXY": "http://127.0.0.1:7890",
+    "NO_PROXY": "localhost,127.0.0.1,::1"
+  }
+}
+```
+
+排障时先确认自己用的是哪个端点：海外版是 `codebuddy.ai`，中国版是
+`copilot.tencent.com` 且通常要设 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`，
+iOA / 专享版 / 私有化部署另有环境值或企业 endpoint。端点选错时，代理本身正常也会
+认证失败。socks5 支持未核实，仍建议用 `http://` 代理 URL。
+（来源：[env-vars](https://www.codebuddy.cn/docs/cli/env-vars)、
+[settings](https://www.codebuddy.cn/docs/cli/settings)、
+[IAM](https://www.codebuddy.cn/docs/cli/iam)）
 
 ### Antigravity（Google）
 

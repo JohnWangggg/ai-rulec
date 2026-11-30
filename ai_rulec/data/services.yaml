@@ -126,6 +126,22 @@ services:
       - copilot-telemetry.githubusercontent.com
     known_processes: []
 
+  codebuddy:
+    display_name: Tencent CodeBuddy
+    aliases: [codebuddy, tencent-codebuddy]
+    known_domains:
+      # Official product endpoints: China, international, OpenAPI/invite and
+      # enterprise dedicated instances. WeChat login domains are deliberately
+      # excluded because they are shared Tencent infrastructure.
+      - copilot.tencent.com
+      - copilot-invite.tencent.com
+      - copilot.qq.com
+      - codebuddy.ai
+      - codebuddy.cn
+      - acc-1258344699.cos.accelerate.myqcloud.com
+      - cs-res-1258344699.file.myqcloud.com
+    known_processes: [codebuddy, codebuddy.exe, cbc, cbc.exe, CodeBuddy, CodeBuddy.exe]
+
   cursor:
     display_name: Cursor
     aliases: [cursor]

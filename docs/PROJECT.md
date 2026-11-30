@@ -29,7 +29,7 @@
 
 ## 目标用户
 
-- 同时使用多个 AI CLI/客户端的开发者（Claude Code、Codex、Gemini CLI、Cursor、Windsurf、Antigravity、Muse 等）。
+- 同时使用多个 AI CLI/客户端的开发者（Claude Code、Codex、Gemini CLI、CodeBuddy、Cursor、Windsurf、Antigravity、Muse 等）。
 - 用 FlClash/mihomo 做主代理，但被订阅刷新、规则覆盖、缓存不同步困扰的人。
 - 需要把 AI 分流规则落到 sing-box/Hiddify 或 Surge 的小团队。
 - 想审计“这条规则从哪来、为什么留、什么时候失效”的安全/运维人员。

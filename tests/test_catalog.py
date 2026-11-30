@@ -82,6 +82,40 @@ class OwnerMatchingTests(unittest.TestCase):
         self.assertNotIn("hint_domain_mismatch", catalog["domains"]["chatgpt.com"]["flags"])
 
 
+    def test_curated_known_domain_beats_bare_alias_collision(self) -> None:
+        # copilot.tencent.com starts with the bare "copilot" alias used by
+        # GitHub Copilot, but services.yaml explicitly owns it for Tencent
+        # CodeBuddy. Curated evidence must win over that brand collision.
+        services = {
+            "copilot": {
+                "aliases": ["copilot", "github-copilot"],
+                "known_domains": ["githubcopilot.com"],
+                "known_processes": [],
+            },
+            "codebuddy": {
+                "aliases": ["codebuddy"],
+                "known_domains": ["copilot.tencent.com"],
+                "known_processes": [],
+            },
+        }
+        catalog, _ = build_catalog(
+            [
+                _domain("copilot.tencent.com", None),
+                _domain("api.copilot.tencent.com", None),
+            ],
+            services,
+            {},
+        )
+        self.assertEqual(
+            catalog["domains"]["copilot.tencent.com"]["primary_service"],
+            "codebuddy",
+        )
+        self.assertEqual(
+            catalog["domains"]["api.copilot.tencent.com"]["primary_service"],
+            "codebuddy",
+        )
+
+
 class SharedApexTests(unittest.TestCase):
     """Non-brand-suffix hosts: the full host may be curated, the shared
     apex must never become service traffic."""

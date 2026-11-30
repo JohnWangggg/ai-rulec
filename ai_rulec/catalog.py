@@ -43,6 +43,12 @@ def _owner_from_domain(
     aliases: dict[str, str],
     known: list[tuple[str, str]],
 ) -> str | None:
+    # Curated known domains are more specific evidence than bare brand aliases:
+    # copilot.tencent.com belongs to Tencent CodeBuddy even though its first
+    # label collides with GitHub Copilot's bare "copilot" alias.
+    for known_domain, key in known:
+        if domain == known_domain or domain.endswith("." + known_domain):
+            return key
     for alias in sorted(aliases, key=len, reverse=True):
         # A bare brand ("meta", "chatgpt") must anchor at the first label:
         # matching it anywhere would claim unrelated TLDs such as "shop.meta".
@@ -52,9 +58,6 @@ def _owner_from_domain(
                 return aliases[alias]
         elif domain == alias or domain.startswith(alias + "."):
             return aliases[alias]
-    for known_domain, key in known:
-        if domain == known_domain or domain.endswith("." + known_domain):
-            return key
     return None
 
 

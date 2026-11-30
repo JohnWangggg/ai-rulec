@@ -135,6 +135,43 @@ agents:
         args: ["--version"]
         required: false
 
+  codebuddy:
+    display_name: CodeBuddy Code
+    aliases: [codebuddy, cbc]
+    service: codebuddy
+    process_names: [codebuddy, codebuddy.exe, cbc, cbc.exe, CodeBuddy, CodeBuddy.exe]
+    proxy_behavior:
+      # Sources: https://www.codebuddy.cn/docs/cli/env-vars,
+      # https://www.codebuddy.cn/docs/cli/settings,
+      # https://www.codebuddy.cn/docs/cli/iam.
+      env_vars: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY]
+      socks5: null  # unknown
+      config_file: ~/.codebuddy/settings.json (env)
+      read_timing: startup
+      notes: 官方明确 HTTP_PROXY/HTTPS_PROXY/NO_PROXY 大小写都读，也可写入 ~/.codebuddy/settings.json 的 env 块并应用到每个会话；socks5 未核实。端点分海外版/中国版/iOA/企业版：中国版通常还要 CODEBUDDY_INTERNET_ENVIRONMENT=internal，企业版另有自定义 endpoint，排障时先确认实际版本。
+    checks:
+      - id: web-intl
+        type: http
+        url: https://www.codebuddy.ai/
+        expect: [200]
+        required: true
+      - id: web-cn
+        type: http
+        url: https://copilot.tencent.com/
+        expect: [200]
+        required: false
+      - id: api-cn
+        type: http
+        url: https://api.copilot.tencent.com/
+        expect: [200, 401, 403, 404]
+        required: false
+        timeout: 4
+      - id: cli
+        type: binary
+        binary: codebuddy
+        args: ["--version"]
+        required: false
+
   gemini-cli:
     display_name: Gemini CLI
     aliases: [gemini, gemini-cli]
