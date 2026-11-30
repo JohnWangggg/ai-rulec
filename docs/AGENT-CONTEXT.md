@@ -1,0 +1,78 @@
+# agent-context：本地 AI 的控制平面上下文
+
+`ai-rulec agent-context` 是给 Claude Code、Codex、Gemini CLI 等本地 AI agent 读取的**只读、结构化、脱敏**上下文接口。它回答的是「当前 ai-rulec 控制平面看到了什么」，不是让 AI 自己翻 profile、订阅文件、备份和连接日志。
+
+## 用法
+
+```bash
+ai-rulec agent-context --latest
+ai-rulec agent-context --latest --refresh-health
+ai-rulec agent-context --latest --include-learned-domains
+```
+
+默认只读本地文件并检查本机端口，**不主动请求外部网络**。只有 `--refresh-health` 会按 agents 目录探测 AI 端点/CLI；`--proxy auto|direct|URL` 控制这次主动探测的线路。
+
+输出永远是 JSON。能成功生成上下文时退出码为 0，即使 profile 本身处于 warning/error 状态；显式传入的 profile 无法读取时才返回非 0。agent 应读取字段判断健康状态，而不是把非零健康状态当作上下文缺失。
+
+## schema v1
+
+顶层字段：
+
+| 字段 | 内容 |
+|---|---|
+| `schema_version` / `kind` | 固定为 `1` / `ai-rulec-agent-context` |
+| `system` | OS、架构、Python 版本 |
+| `profile` | 当前 profile 的计数、client、生成服务组、每服务 egress、危险出口、warning/error |
+| `build` | 当前 build/out、catalog/coverage/meta 的存在性、时间、服务列表和计数 |
+| `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 历史摘要 |
+| `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
+| `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
+| `capabilities` | 当前版本支持的只读/变更命令能力；`agent_plan` 尚未实现会如实标出 |
+| `safety_rules` | agent 必须遵守的边界与安全规则 |
+
+`profile.services` 是 agent 做出口判断的主要入口：
+
+```json
+{
+  "openai": {
+    "group": "AI-openai",
+    "prefix": "AI",
+    "egress": {"type": "group", "name": "手动选择", "group_type": "select", "auto_switch": false},
+    "fallbacks": [{"type": "builtin", "name": "DIRECT"}],
+    "auto_switch_risk": false
+  }
+}
+```
+
+如果 egress 是具体订阅节点，输出只会是 `{"type":"proxy-node","redacted":true}`，不会暴露节点名。`available_egress_groups` 只列客户端组及其类型，不列节点清单。
+
+## 脱敏边界
+
+标准输出承诺：
+
+- home 路径折叠为 `~`
+- 不输出 external-controller secret
+- 不输出订阅 URL、节点 server、具体节点名
+- 不输出完整 `processPath`
+- 不输出 runtime probe URL 或 backup 文件路径
+- learned domain 属于用户流量元数据，默认只给计数和服务归因；明确 `--include-learned-domains` 才输出域名与进程 basename
+- proxy URL 中如含 userinfo，输出前会脱敏
+
+仍然可能包含的本地操作信息：profile 文件名、客户端策略组名、服务归属、计数、warning/error 文本、AI CLI 代理行为知识库。不要把输出原样转发给不可信第三方。
+
+## 安全模型
+
+这不是沙箱。ai-rulec 无法在技术上阻止一个有 shell 权限的本地 agent 绕过接口直接编辑文件；它提供的是一条更安全、可审计、可验证的标准路径。
+
+agent 应遵守输出中的 `safety_rules`：
+
+1. 不直接编辑 profile、provider、订阅、备份或 ai-rulec state。
+2. 变更必须走 `ai-rulec apply --verify-runtime` 等受控命令，未来再走 `agent-plan validate/execute`。
+3. 不把 `url-test` / `fallback` / `load-balance` 当作长会话 AI 服务的最终出口，除非用户明确接受中途换 IP。
+4. 不把上下文、原始 profile、订阅、controller secret、节点名或学习到的流量元数据发给第三方。
+
+## 与其他命令的关系
+
+- `status` 面向人，输出本地路径和诊断细节；`agent-context` 面向 agent，字段稳定且脱敏。
+- `health` 是主动探测命令；`agent-context` 默认不主动联网，`--refresh-health` 才把健康结果纳入同一上下文。
+- `learn` 面向人工审阅；`agent-context` 默认只暴露学习候选统计，避免 AI 无意识地扩散用户流量元数据。

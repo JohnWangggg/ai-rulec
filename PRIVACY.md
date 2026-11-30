@@ -7,7 +7,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 - `scripts/fetch_sources.sh`（macOS / Linux）：从 GitHub / raw.githubusercontent.com 拉取规则源和 release 文件。
 - `scripts/install.ps1`（Windows）：同样拉取 5 个仓库（`git clone --depth 1`，需要 Git for Windows）和 9 个单文件（`Invoke-WebRequest`），只是不经过 bash 脚本。
 - `build --probe` / `probe`：对服务域名做 DNS/TLS/HTTP 探测；`--probe-proxy auto`（默认）时会经本机 mixed-port。
-- `health` / `status --health`：对 agents 配置（内置 `ai_rulec/data/agents.yaml`，可被 `config/agents.yaml` 覆盖）中的端点做请求，并可经本机代理。
+- `health` / `status --health` / `agent-context --refresh-health`：对 agents 配置（内置 `ai_rulec/data/agents.yaml`，可被 `config/agents.yaml` 覆盖）中的端点做请求，并可经本机代理。`agent-context` 不加该开关时只读本地文件/检查本机端口，不主动请求外部网络。
 - `devprobe`：按 pack 声明请求 GitHub / npm / PyPI / Docker Hub / Hugging Face，GitHub 还会执行本机 `git ls-remote`；`--proxy auto` 时经本机代理。
 - `apply --verify-runtime` / `--auto-rollback`：对少量固定 canary 和用户显式追加的 `--runtime-check` URL 做 HTTP 冒烟请求，默认经目标 profile 的 mixed-port。
 - `verify`：调用本机 `mihomo`、`sing-box`、`surge-cli`，不主动上传配置。
@@ -31,6 +31,8 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
   - Windows：`%LOCALAPPDATA%\ai-rulec\logs\` 是路径约定，但计划任务会丢弃 stdout/stderr，所以 `service install` 装的任务**不产生持久日志**；实时状态用 `ai-rulec service status`。前台手动跑 `watch` 时输出只到终端，除非你自己重定向。
 
 日志可能包含本机路径、域名、状态码和错误文本；默认不记录 API key、Cookie、订阅 URL。分享日志前仍建议脱敏。
+
+`agent-context` 本身不写文件，但会把脱敏后的本地控制平面状态打印到 stdout；调用它的 AI harness/终端可能自行记录。输出会折叠 home 路径，并排除 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 与 backup 路径；learned domains 默认隐藏，只有显式 `--include-learned-domains` 才输出。它仍可能包含 profile 文件名、策略组名、服务归属、计数和 warning/error 文本，不要把输出原样转发给不可信第三方。
 
 ## 不会做什么
 

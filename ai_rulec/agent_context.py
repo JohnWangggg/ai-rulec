@@ -1,0 +1,725 @@
+"""Redacted control-plane context for local AI agents.
+
+The context command is a read-only boundary: it gives an agent enough stable,
+structured evidence to reason about the proxy-rule system without handing it raw
+profiles, subscription material, controller secrets, node inventories, or full
+traffic metadata.  It is not a sandbox; the honest safety model is documented in
+``safety_rules`` in the emitted schema.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform as platform_module
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import yaml
+
+from . import __version__, defaults, paths
+from .learn import DISMISSED_FILE, LEARNED_FILE, discover_controller, load_dismissed, read_suggestions
+from .merge import AUTO_SWITCH_GROUP_TYPES, BUILTIN_TARGETS
+from .profile import list_backups, load_yaml
+from .runtime_check import history_path_for_meta, redact_url
+from .status import profile_status
+
+SCHEMA_VERSION = 1
+RUNTIME_EVENT_LIMIT = 5
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def display_path(value: object) -> str | None:
+    """Fold the user's home directory in a path without resolving it away."""
+    if not isinstance(value, str) or not value:
+        return None
+    raw = Path(value).expanduser()
+    home = Path.home()
+    try:
+        absolute = raw if raw.is_absolute() else raw.absolute()
+        candidates = [absolute, home]
+        try:
+            candidates = [absolute.resolve(), home.resolve()]
+        except OSError:
+            pass
+        relative = candidates[0].relative_to(candidates[1])
+    except (OSError, ValueError):
+        try:
+            if str(raw) == str(home):
+                return "~"
+        except (OSError, RuntimeError):
+            pass
+        return str(raw)
+    return "~" if not str(relative) or str(relative) == "." else "~/" + str(relative)
+
+
+def _redact_home_text(value: str) -> str:
+    home = str(Path.home())
+    if home and home != "/":
+        # Do not fold a suffix that merely appears inside a longer path
+        # (/private/var/... when home is /var/...) or a sibling prefix
+        # (/home/user2 when home is /home/user).
+        pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(home) + r"(?![A-Za-z0-9_])")
+        value = pattern.sub("~", value)
+    return value
+
+
+def _replace_text(value: Any, old: str | None, new: str) -> Any:
+    """Recursively replace one sensitive literal inside free-form strings."""
+    if not old:
+        return value
+    if isinstance(value, str):
+        return value.replace(old, new)
+    if isinstance(value, list):
+        return [_replace_text(item, old, new) for item in value]
+    if isinstance(value, dict):
+        return {key: _replace_text(item, old, new) for key, item in value.items()}
+    return value
+
+
+def _redact_value(value: Any) -> Any:
+    """Apply the final home-path pass to every string in the document."""
+    if isinstance(value, str):
+        return _redact_home_text(value)
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _redact_value(item) for key, item in value.items()}
+    return value
+
+
+def _service_group_map(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Reconstruct generated service groups without exposing proxy-node names."""
+    groups = [
+        group
+        for group in (data.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    ]
+    by_name = {str(group["name"]): group for group in groups}
+    generated_names: set[str] = set()
+    entries: dict[str, dict[str, Any]] = {}
+
+    def classify(target: object) -> dict[str, Any]:
+        name = str(target or "")
+        if name in BUILTIN_TARGETS:
+            return {"type": "builtin", "name": name, "redacted": False}
+        group = by_name.get(name)
+        if isinstance(group, dict):
+            group_type = str(group.get("type") or "unknown")
+            return {
+                "type": "generated-group" if name in generated_names else "group",
+                "name": name,
+                "group_type": group_type,
+                "auto_switch": group_type.lower() in AUTO_SWITCH_GROUP_TYPES,
+                "redacted": False,
+            }
+        # A concrete subscription node is deliberately never named.  An agent
+        # only needs to know that the service is pinned outside a group.
+        return {"type": "proxy-node", "redacted": True}
+
+    for rule in data.get("rules") or []:
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) != 3 or parts[0].upper() != "RULE-SET":
+            continue
+        provider, target = parts[1], parts[2]
+        service = provider[:-7] if provider.endswith("-domain") else provider
+        if target == service or not target.endswith(f"-{service}"):
+            continue
+        group = by_name.get(target)
+        if group is None:
+            continue
+        prefix = target[: -len(service) - 1] if len(target) > len(service) else ""
+        if prefix:
+            generated_names.add(prefix)
+        generated_names.add(target)
+        proxies = [str(item) for item in group.get("proxies") or []]
+        egress = classify(proxies[0]) if proxies else {"type": "empty", "redacted": False}
+        entries.setdefault(
+            service,
+            {
+                "group": target,
+                "prefix": prefix,
+                "egress": egress,
+                "fallbacks": [classify(item) for item in proxies[1:]],
+            },
+        )
+
+    if not entries:
+        # Hand-copied or partially damaged profiles may have generated groups
+        # but no RULE-SET lines.  The built-in AI/DEV convention is still
+        # useful evidence; custom prefixes intentionally require rules.
+        for name, group in by_name.items():
+            if not name.startswith(("AI-", "DEV-")):
+                continue
+            prefix, service = name.split("-", 1)
+            generated_names.add(prefix)
+            generated_names.add(name)
+            proxies = [str(item) for item in group.get("proxies") or []]
+            entries[service] = {
+                "group": name,
+                "prefix": prefix,
+                "egress": classify(proxies[0]) if proxies else {"type": "empty", "redacted": False},
+                "fallbacks": [classify(item) for item in proxies[1:]],
+            }
+
+    for entry in entries.values():
+        egress = entry.get("egress") or {}
+        if egress.get("type") == "group" and egress.get("name") in generated_names:
+            egress["type"] = "generated-group"
+        for fallback in entry.get("fallbacks") or []:
+            if fallback.get("type") == "group" and fallback.get("name") in generated_names:
+                fallback["type"] = "generated-group"
+
+    return {
+        "services": dict(sorted(entries.items())),
+        "generated_group_names": sorted(generated_names),
+        "available_egress_groups": [
+            {
+                "name": str(group.get("name")),
+                "type": str(group.get("type") or "unknown"),
+                "auto_switch": str(group.get("type") or "").lower()
+                in AUTO_SWITCH_GROUP_TYPES,
+            }
+            for group in groups
+            if str(group.get("name")) not in generated_names
+        ],
+    }
+
+
+def _meta_services(meta: dict[str, Any]) -> list[str]:
+    services: set[str] = set()
+    for rule in meta.get("rules") or []:
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) != 3 or parts[0].upper() != "RULE-SET":
+            continue
+        provider = parts[1]
+        services.add(provider[:-7] if provider.endswith("-domain") else provider)
+    return sorted(services)
+
+
+def _build_section(out: Path, meta_path: Path) -> dict[str, Any]:
+    catalog_path = out / "catalog.json"
+    coverage_path = out / "coverage.json"
+    catalog = _read_json(catalog_path)
+    coverage = _read_json(coverage_path)
+    section: dict[str, Any] = {
+        "out": display_path(str(out)),
+        "exists": out.is_dir(),
+        "catalog": {"path": display_path(str(catalog_path)), "exists": catalog_path.is_file()},
+        "coverage": {"path": display_path(str(coverage_path)), "exists": coverage_path.is_file()},
+        "meta": {"path": display_path(str(meta_path)), "exists": meta_path.is_file()},
+    }
+    if catalog:
+        section["catalog"].update(
+            {
+                "schema_version": catalog.get("schema_version"),
+                "generated_at": catalog.get("generated_at"),
+                "counts": {
+                    "domains": len(catalog.get("domains") or {}),
+                    "processes": len(catalog.get("processes") or {}),
+                    "ip_asns": len(catalog.get("ip_asns") or {}),
+                    "ip_cidrs": len(catalog.get("ip_cidrs") or {}),
+                    "url_regex": len(catalog.get("url_regex") or {}),
+                },
+                "probe_summary": catalog.get("probe_summary"),
+            }
+        )
+    if coverage:
+        services = coverage.get("services") or {}
+        section["coverage"].update(
+            {
+                "schema_version": coverage.get("schema_version"),
+                "generated_at": coverage.get("generated_at"),
+                "summary": coverage.get("summary") or {},
+                "services": sorted(str(name) for name in services),
+            }
+        )
+    if meta_path.is_file():
+        try:
+            meta = load_yaml(meta_path)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            section["meta"]["error"] = f"{type(exc).__name__}: {exc}"
+        else:
+            section["meta"].update(
+                {
+                    "services": _meta_services(meta),
+                    "counts": {
+                        "rule_providers": len(meta.get("rule-providers") or {}),
+                        "proxy_groups": len(meta.get("proxy-groups") or []),
+                        "rules": len(meta.get("rules") or []),
+                    },
+                }
+            )
+    return section
+
+
+def _runtime_event_summary(event: dict[str, Any]) -> dict[str, Any]:
+    regressions = event.get("regressions") or []
+    improvements = event.get("improvements") or []
+    before = (event.get("before") or {}).get("summary") or {}
+    after = (event.get("after") or {}).get("summary") or {}
+    rollback = event.get("auto_rollback") or {}
+    return {
+        "checked_at": event.get("checked_at"),
+        "status": event.get("status"),
+        "regressions": {
+            "count": len(regressions),
+            "ids": [str(item.get("id")) for item in regressions if item.get("id")],
+        },
+        "improvements": {
+            "count": len(improvements),
+            "ids": [str(item.get("id")) for item in improvements if item.get("id")],
+        },
+        "changed": len(event.get("changed") or []),
+        "before_checks": {"ok": before.get("ok"), "total": before.get("total")},
+        "after_checks": {"ok": after.get("ok"), "total": after.get("total")},
+        "limitations_count": len(event.get("limitations") or []),
+        "auto_rollback": "restored" if rollback.get("ok") else "failed" if rollback else None,
+    }
+
+
+def _runtime_history(path: Path, limit: int = RUNTIME_EVENT_LIMIT) -> dict[str, Any]:
+    if not path.is_file():
+        return {"path": display_path(str(path)), "exists": False, "events": []}
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 1024 * 1024), os.SEEK_SET)
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError as exc:
+        return {
+            "path": display_path(str(path)),
+            "exists": True,
+            "error": f"{type(exc).__name__}: {exc}",
+            "events": [],
+        }
+    events: list[dict[str, Any]] = []
+    for line in reversed(lines):
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(raw, dict) and raw.get("type") == "verified-apply":
+            events.append(_runtime_event_summary(raw))
+        if len(events) >= limit:
+            break
+    return {
+        "path": display_path(str(path)),
+        "exists": True,
+        "events": events,
+        "latest": events[0] if events else None,
+    }
+
+
+def _controller_summary(config_path: object) -> dict[str, Any]:
+    if not config_path:
+        return {"configured": False, "supported": False, "reason": "runtime config.yaml not found"}
+    controller = discover_controller(str(config_path))
+    result: dict[str, Any] = {
+        "configured": bool(controller.get("configured")),
+        "supported": bool(controller.get("supported")),
+        "reason": controller.get("reason"),
+    }
+    url = controller.get("url")
+    if isinstance(url, str):
+        try:
+            parsed = urlsplit(url)
+            host = parsed.hostname or ""
+            if host in {"localhost", "127.0.0.1", "::1"}:
+                scope = "loopback"
+            elif host:
+                scope = "non-loopback"
+            else:
+                scope = "unknown"
+            result["endpoint"] = {"scope": scope, "port": parsed.port}
+        except ValueError:
+            result["endpoint"] = {"scope": "unknown", "port": None}
+    return result
+
+
+def _backup_summary(profile_path: str | Path) -> dict[str, Any]:
+    backups = list_backups(profile_path)
+    result: dict[str, Any] = {}
+    now = time.time()
+    for kind in ("profile", "rules"):
+        items = backups.get(kind) or []
+        latest_age = None
+        if items:
+            try:
+                latest_age = max(0, int(now - Path(items[0]).stat().st_mtime))
+            except OSError:
+                latest_age = None
+        result[kind] = {"count": len(items), "latest_age_seconds": latest_age}
+    return result
+
+
+def _runtime_section(
+    status: dict[str, Any] | None,
+    *,
+    meta_path: Path,
+) -> dict[str, Any]:
+    history = _runtime_history(history_path_for_meta(meta_path))
+    if status is None:
+        return {
+            "profile_attached": False,
+            "port": None,
+            "port_open": None,
+            "controller": {"configured": False, "supported": False, "reason": "no profile attached"},
+            "provider_cache": {"ok": None, "summary": {}, "rules_files": None},
+            "watch": {
+                "exists": False,
+                "last_run": None,
+                "last_seen": None,
+                "interval": None,
+                "age_seconds": None,
+                "stale": None,
+                "last_action": None,
+                "last_ok": None,
+            },
+            "backups": {
+                "profile": {"count": 0, "latest_age_seconds": None},
+                "rules": {"count": 0, "latest_age_seconds": None},
+            },
+            "verified_apply_history": history,
+        }
+    cache = status.get("cache") or {}
+    watch = status.get("watch") or {}
+    return {
+        "profile_attached": True,
+        "port": status.get("port"),
+        "port_open": status.get("port_open"),
+        "controller": _controller_summary(status.get("config")),
+        "provider_cache": {
+            "ok": cache.get("ok"),
+            "summary": cache.get("summary") or {},
+            "rules_files": status.get("rules_files"),
+        },
+        "watch": {
+            "exists": watch.get("exists"),
+            "last_run": watch.get("last_run"),
+            "last_seen": watch.get("last_seen"),
+            "interval": watch.get("interval"),
+            "age_seconds": watch.get("age_seconds"),
+            "stale": watch.get("stale"),
+            "last_action": watch.get("last_action"),
+            "last_ok": watch.get("last_ok"),
+        },
+        "backups": _backup_summary(str(status.get("profile"))),
+        "verified_apply_history": history,
+    }
+
+
+def _health_section(
+    status: dict[str, Any] | None,
+    *,
+    agents_path: str | None,
+    agent_names: list[str] | None,
+    proxy_url: str | None,
+    refresh: bool,
+    timeout: float,
+    workers: int,
+) -> dict[str, Any]:
+    catalog: dict[str, Any] = {}
+    catalog_error = None
+    agent_defs: dict[str, dict[str, Any]] = {}
+    try:
+        from .health import load_agents
+
+        agent_defs = load_agents(defaults.resolve("agents", agents_path))
+        for name, agent in sorted(agent_defs.items()):
+            catalog[name] = {
+                "display_name": agent.get("display_name"),
+                "service": agent.get("service"),
+                "proxy_behavior": agent.get("proxy_behavior"),
+            }
+    except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+        catalog_error = f"{type(exc).__name__}: {exc}"
+
+    section: dict[str, Any] = {
+        "refreshed": bool(refresh),
+        "catalog": catalog,
+        "catalog_error": catalog_error,
+        "results": None,
+    }
+    if not refresh:
+        section["note"] = "no network requests were made; pass --refresh-health to probe agent endpoints"
+        return section
+
+    health = (status or {}).get("health") or {}
+    if not health and agent_defs:
+        # A missing/unreadable profile must not make --refresh-health useless:
+        # endpoint and CLI checks are independent evidence about the machine.
+        try:
+            from .health import check_agents, proxy_skip
+
+            skip = proxy_skip(proxy_url)
+            if skip:
+                health = {"ok": None, "skipped": skip, "proxy": proxy_url}
+            else:
+                health = check_agents(
+                    agent_defs,
+                    agent_names or list(agent_defs),
+                    proxy_url=proxy_url,
+                    timeout=timeout,
+                    workers=workers,
+                )
+                items = health.get("agents") or []
+                health["down_agents"] = [
+                    item["name"] for item in items if item["status"] == "down"
+                ]
+                health["degraded_agents"] = [
+                    item["name"] for item in items if item["status"] == "degraded"
+                ]
+                health["ok"] = all(item["status"] != "down" for item in items)
+        except (OSError, ValueError, KeyError, yaml.YAMLError) as exc:
+            health = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    agents = []
+    for item in health.get("agents") or []:
+        agents.append(
+            {
+                "name": item.get("name"),
+                "service": item.get("service"),
+                "status": item.get("status"),
+                "reason": item.get("reason"),
+                "route": item.get("route"),
+                "summary": item.get("summary") or {},
+            }
+        )
+    section["results"] = {
+        "ok": health.get("ok"),
+        "skipped": health.get("skipped"),
+        "error": health.get("error"),
+        "summary": health.get("summary") or {},
+        "down_agents": health.get("down_agents") or [],
+        "degraded_agents": health.get("degraded_agents") or [],
+        "agents": agents,
+    }
+    return section
+
+
+def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
+    learned_path = out / LEARNED_FILE
+    dismissed_path = out / DISMISSED_FILE
+    report = read_suggestions(learned_path)
+    dismissed = load_dismissed(dismissed_path)
+    if report is None:
+        return {
+            "path": display_path(str(learned_path)),
+            "exists": False,
+            "domains_included": include_domains,
+            "candidate_count": 0,
+            "dismissed_count": len(dismissed),
+            "service_counts": {},
+            "candidates": [],
+        }
+    candidates = [
+        item
+        for item in (report.get("candidates") or [])
+        if isinstance(item, dict) and item.get("domain") not in dismissed
+    ]
+    service_counts: dict[str, int] = {}
+    for item in candidates:
+        for service in item.get("services") or []:
+            key = str(service)
+            service_counts[key] = service_counts.get(key, 0) + 1
+    public_candidates = []
+    if include_domains:
+        for item in candidates:
+            public_candidates.append(
+                {
+                    "domain": item.get("domain"),
+                    "apex": item.get("apex"),
+                    "services": item.get("services") or [],
+                    "evidence": item.get("evidence") or [],
+                    "processes": item.get("processes") or [],
+                    "process_matches": item.get("process_matches") or [],
+                    "count": item.get("count"),
+                    "first_seen": item.get("first_seen"),
+                    "last_seen": item.get("last_seen"),
+                }
+            )
+    return {
+        "path": display_path(str(learned_path)),
+        "exists": True,
+        "generated_at": report.get("generated_at"),
+        "configured": report.get("configured"),
+        "available": report.get("available"),
+        "reason": report.get("reason"),
+        "domains_included": include_domains,
+        "candidate_count": len(candidates),
+        "dismissed_count": len(dismissed),
+        "service_counts": dict(sorted(service_counts.items())),
+        "summary": report.get("summary") or {},
+        "candidates": public_candidates,
+    }
+
+
+def build_agent_context(
+    profile_path: str | Path | None,
+    *,
+    out: str | Path | None = None,
+    meta: str | Path | None = None,
+    state_path: str | None = None,
+    agents_path: str | None = None,
+    agent_names: list[str] | None = None,
+    proxy_url: str | None = None,
+    refresh_health: bool = False,
+    include_learned_domains: bool = False,
+    profile_active: bool | None = None,
+    timeout: float = 6.0,
+    workers: int = 6,
+) -> dict[str, Any]:
+    """Build schema-v1 context; network only when ``refresh_health`` is true."""
+    out_dir = paths.resolve_out(out)
+    meta_path = paths.resolve_meta(meta)
+    status = None
+    profile_error = None
+    if profile_path:
+        try:
+            status = profile_status(
+                profile_path,
+                state_path=state_path,
+                agents_path=defaults.resolve("agents", agents_path),
+                agent_names=agent_names,
+                proxy_url=proxy_url,
+                check_agents_run=refresh_health,
+                timeout=timeout,
+                workers=workers,
+            )
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            profile_error = f"{type(exc).__name__}: {exc}"
+
+    profile: dict[str, Any] | None = None
+    if status is not None:
+        info = status.get("profile_info") or {}
+        group_info: dict[str, Any] = {"services": {}, "generated_group_names": [], "available_egress_groups": []}
+        try:
+            group_info = _service_group_map(load_yaml(str(status.get("profile"))))
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            profile_error = f"service egress parse: {type(exc).__name__}: {exc}"
+        dangerous = info.get("dangerous_exit_targets") or []
+        risky_groups = {str(item.get("group")) for item in dangerous}
+        services = group_info.get("services") or {}
+        for entry in services.values():
+            entry["auto_switch_risk"] = str(entry.get("group")) in risky_groups
+        profile = {
+            "ok": status.get("ok"),
+            "path": display_path(str(status.get("profile"))),
+            "name": info.get("name"),
+            "client": info.get("client"),
+            "kind": info.get("kind"),
+            "active": info.get("active") if info.get("active") is not None else profile_active,
+            "managed": info.get("managed"),
+            "mtime": info.get("mtime"),
+            "counts": {
+                "proxies": info.get("proxies"),
+                "proxy_groups": info.get("proxy_groups"),
+                "providers": info.get("providers"),
+                "rules": info.get("rules"),
+            },
+            "ai_groups": info.get("ai_groups") or [],
+            "target_hint": info.get("target_hint"),
+            "services": services,
+            "available_egress_groups": group_info.get("available_egress_groups") or [],
+            "dangerous_exit_targets": dangerous,
+            "warnings": status.get("warnings") or [],
+            "errors": status.get("errors") or [],
+        }
+    elif profile_path:
+        profile = {"ok": False, "path": display_path(str(profile_path)), "error": profile_error}
+
+    context: dict[str, Any] = {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "ai-rulec-agent-context",
+        "generated_at": _now(),
+        "ok": profile_error is None,
+        "tool": {"name": "ai-rulec", "version": __version__},
+        "redaction": {
+            "level": "standard",
+            "learned_domains_included": bool(include_learned_domains),
+            "guarantees": [
+                "home paths are folded to ~",
+                "controller secrets are never emitted",
+                "subscription URLs and concrete proxy-node names are never emitted",
+                "full process paths are never emitted",
+                "runtime probe URLs and backup paths are not emitted",
+            ],
+            "residual_data": [
+                "profile file names and proxy group names",
+                "service ownership, counts, warnings, and error text",
+                "learned-candidate counts and service attribution",
+            ],
+        },
+        "system": {
+            "os": platform_module.system().lower(),
+            "arch": platform_module.machine(),
+            "python": platform_module.python_version(),
+        },
+        "profile": profile,
+        "build": _build_section(out_dir, meta_path),
+        "runtime": _runtime_section(status, meta_path=meta_path),
+        "health": _health_section(
+            status,
+            agents_path=agents_path,
+            agent_names=agent_names,
+            proxy_url=proxy_url,
+            refresh=refresh_health,
+            timeout=timeout,
+            workers=workers,
+        ),
+        "learn": _learn_section(out_dir, include_domains=include_learned_domains),
+        "capabilities": {
+            "read_only": [
+                "ai-rulec agent-context --latest",
+                "ai-rulec verify",
+                "ai-rulec health --list",
+                "ai-rulec health --json",
+                "ai-rulec learn --json",
+            ],
+            "mutations": [
+                "ai-rulec apply --latest --verify-runtime",
+                "ai-rulec doctor --latest --fix",
+                "ai-rulec rollback --latest",
+            ],
+            "verified_apply": True,
+            "auto_rollback": True,
+            "agent_plan": False,
+            "agent_plan_note": "structured agent-plan validate/execute is not implemented in this version",
+        },
+        "safety_rules": [
+            "Use this context as evidence, not as proof of account safety or proxy correctness.",
+            "Do not edit proxy profiles, rule providers, subscription files, backups, or ai-rulec state files directly.",
+            "Propose changes in terms of ai-rulec commands or a future ai-rulec-plan; mutations must go through apply validation, backup, and verified runtime checks.",
+            "Do not reference url-test, fallback, or load-balance groups as final service egress unless the user explicitly accepts mid-session exit-IP changes.",
+            "Do not send this context, raw profiles, subscription content, controller secrets, node names, or learned traffic metadata to third-party services.",
+            "Learned domains are user traffic metadata; they are hidden unless the operator explicitly passed --include-learned-domains.",
+            "ai-rulec cannot technically prevent a shell-capable local agent from bypassing it; this interface is the safer auditable standard path, not a sandbox.",
+        ],
+    }
+    if profile_error and profile is not None and "error" not in profile:
+        profile["parse_warning"] = profile_error
+    if proxy_url:
+        context = _replace_text(context, proxy_url, str(redact_url(proxy_url)))
+        try:
+            netloc = urlsplit(proxy_url).netloc
+        except ValueError:
+            netloc = ""
+        if "@" in netloc:
+            userinfo = netloc.rsplit("@", 1)[0]
+            context = _replace_text(context, userinfo, "<redacted-proxy-userinfo>")
+    return _redact_value(context)

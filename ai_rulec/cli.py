@@ -14,6 +14,7 @@ import yaml
 
 from . import __version__, defaults, paths
 from . import service as service_backend
+from .agent_context import build_agent_context
 from .catalog import build_catalog
 from .emit import emit_all
 from .consistency import audit_consistency, load_services
@@ -1173,6 +1174,44 @@ def _devprobe(args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _agent_context(args: argparse.Namespace) -> int:
+    profile = args.profile
+    discovery_note = None
+    picked_active = None
+    if args.latest and not profile:
+        discovered = discover_profiles(extra=args.profile_root)
+        picked = pick_profile(discovered["profiles"])
+        if picked is not None:
+            profile = str(picked["path"])
+            picked_active = bool(picked.get("active"))
+        else:
+            discovery_note = "no profiles discovered; returning build/runtime context only"
+
+    proxy_url = _health_proxy(args.proxy) if args.refresh_health else None
+    try:
+        context = build_agent_context(
+            profile,
+            out=args.out,
+            meta=args.meta,
+            state_path=args.state,
+            agents_path=args.agents,
+            agent_names=args.agent or None,
+            proxy_url=proxy_url,
+            refresh_health=args.refresh_health,
+            include_learned_domains=args.include_learned_domains,
+            profile_active=picked_active,
+            timeout=args.timeout,
+            workers=args.workers,
+        )
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise SystemExit(f"agent-context: {exc}") from exc
+    if discovery_note:
+        context["notes"] = [*(context.get("notes") or []), discovery_note]
+    print(json.dumps(context, ensure_ascii=False, indent=2, sort_keys=True))
+    profile_error = (context.get("profile") or {}).get("error")
+    return 1 if args.profile and profile_error else 0
+
+
 def _status(args: argparse.Namespace) -> int:
     profile = args.profile
     if args.latest and not profile:
@@ -2022,6 +2061,37 @@ def main(argv: list[str] | None = None) -> int:
     devprobe.add_argument("--workers", type=int, default=6)
     devprobe.add_argument("--json", action="store_true")
     devprobe.set_defaults(func=_devprobe)
+
+    agent_context = sub.add_parser(
+        "agent-context",
+        help="print redacted schema-v1 control-plane context for a local AI agent",
+    )
+    agent_context.add_argument("profile", nargs="?", default=None)
+    agent_context.add_argument("--latest", action="store_true")
+    agent_context.add_argument("--profile-root", action="append", default=[])
+    agent_context.add_argument("--out", default=None, help="build directory (default: ./out or the last build)")
+    agent_context.add_argument("--meta", default=None, help="mihomo meta YAML (default: <out>/mihomo-meta.yaml)")
+    agent_context.add_argument("--state", default=None, help="watch state JSON path")
+    agent_context.add_argument(
+        "--refresh-health",
+        action="store_true",
+        help="actively probe configured agent endpoints/CLIs (otherwise no network requests)",
+    )
+    agent_context.add_argument("--agents", default=None)
+    agent_context.add_argument("--agent", action="append", default=[])
+    agent_context.add_argument(
+        "--proxy",
+        default="auto",
+        help="health probe route: auto, direct, or an explicit proxy URL",
+    )
+    agent_context.add_argument("--timeout", type=float, default=6.0)
+    agent_context.add_argument("--workers", type=int, default=6)
+    agent_context.add_argument(
+        "--include-learned-domains",
+        action="store_true",
+        help="include learned domain candidates (user traffic metadata; hidden by default)",
+    )
+    agent_context.set_defaults(func=_agent_context)
 
     verify = sub.add_parser("verify", help="validate emitted configs and providers")
     verify.add_argument("--out", default=None, help="build directory (default: ./out or the last build)")

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`agent-context`：面向本地 AI agent 的脱敏控制平面上下文**：新增 `ai-rulec agent-context --latest`，输出稳定 schema v1 JSON（system/profile/build/runtime/health/learn/capabilities/safety_rules）。默认不主动请求外部网络；`--refresh-health` 才探测 agent 端点/CLI。profile 中会结构化重建每个生成服务组的 egress 与 url-test/fallback/load-balance 风险，runtime 汇总 controller/provider cache/watch/backup/verified-apply 历史，health 附带 per-CLI 代理行为知识库。标准脱敏边界包括 home 路径折叠、不输出 controller secret/订阅 URL/节点 server 或节点名/完整 processPath/runtime probe URL/backup 路径；learned domains 默认只给计数和服务归因，`--include-learned-domains` 才输出域名与进程 basename。输出明确诚实边界：这不是沙箱，而是给 shell-capable 本地 agent 的一条更安全、可审计、可验证的标准路径。8 个新测试覆盖 schema、节点脱敏、学习域名开关、runtime 摘要、home 折叠、无 profile 健康刷新、代理凭证脱敏与缺规则 fallback。
+
 ## [0.23.4] - 2026-11-30
 
 verified apply 让配置改动具备前后运行时回归证据；mihomo domain provider 语义与优先级修正；学习闭环、进程证据、CodeBuddy 与出口风险检测同步落地。

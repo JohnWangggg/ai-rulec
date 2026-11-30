@@ -32,6 +32,7 @@
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
 - 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态与运行时验证历史、一键 verified apply / 修复 / 回滚
+- 🤖 **本地 AI 控制平面上下文**（`agent-context`）：给 Claude Code / Codex 等本地 agent 读取稳定 schema 的脱敏 JSON，不暴露订阅、节点名、controller secret 或完整流量元数据
 
 > **它不是什么**：不是规则仓库（仓库不含第三方规则文件），不提供代理节点或订阅，不托管 API Key。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
 
@@ -46,6 +47,7 @@
 | 漏网域名学习 | ✗ | ✗ | ✓ 连接采样自动积累候选 |
 | 生命周期管理 | ✗ | ✗ | apply / rollback / doctor / 后台服务全链路 |
 | 改动前后回归证明 | ✗ | ✗ | ✓ verified apply 冒烟对比 + 本地历史 + 可选自动回滚 |
+| 本地 AI 标准上下文 | ✗ | ✗ | ✓ 稳定 schema + 脱敏边界 + 安全规则 |
 
 ## 快速开始
 
@@ -99,6 +101,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `verify` | 产物自洽校验 + 危险出口组检测 | `--out` |
 | `health` | agent 连通性；`--consistency` 一致性审计 | `--compare`、`--proxy auto` |
 | `learn` | 查看连接采样学到的漏网域名候选 | `--json`、`--snippet` |
+| `agent-context` | 给本地 AI agent 的只读脱敏控制平面上下文 | `--latest`、`--refresh-health`、`--include-learned-domains` |
 | `devprobe` | dev pack 服务端点探测（GitHub/npm/PyPI/Docker/HF…） | `--pack dev` |
 | `singbox` / `singbox-watch` / `surge` | 对应客户端的配置补丁与看护 | `--dry-run` |
 | `service` | 后台看护服务（launchd / systemd user / 计划任务） | `install` / `status` / `uninstall` |
@@ -133,6 +136,22 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 - regression 出现时会打印精确 rollback 命令；加 `--auto-rollback` 则优先使用本次刚创建的备份恢复，并再做一次 after-rollback 采样。它只处理 ai-rulec 写入的 profile/rules 备份，不承诺恢复客户端外部状态
 
 这不是账号安全证明，也不是全量网络审计；它是小而快的回归证据层，专门避免「AI/脚本改完配置，当时能开 Claude，回头发现普通网络被搞坏」。
+
+### 本地 AI 控制平面上下文（`agent-context`）
+
+如果你让 Claude Code / Codex / Gemini CLI 参与网络排障，不要让它们各自重新翻订阅、profile、备份和连接日志。`agent-context` 提供一条只读、稳定 schema、默认脱敏的标准入口：
+
+```bash
+ai-rulec agent-context --latest
+ai-rulec agent-context --latest --refresh-health
+ai-rulec agent-context --latest --include-learned-domains
+```
+
+默认不主动请求外部网络；`--refresh-health` 才会探测 agent 端点/CLI。schema v1 包含 system/profile/build/runtime/health/learn/capabilities/safety_rules：agent 能看到每个生成服务组当前走哪类出口、是否存在 url-test/fallback 风险、watch/provider cache/backup/verified-apply 历史摘要，以及各 AI CLI 的代理行为知识库。
+
+脱敏边界是功能的一部分：home 路径折叠为 `~`，不输出 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 或 backup 路径；学习到的域名属于用户流量元数据，默认只给计数与服务归因，必须显式 `--include-learned-domains` 才输出。
+
+这不是沙箱：ai-rulec 无法阻止有 shell 权限的本地 agent 绕过接口直接改文件。它提供的是更安全、可审计、可验证的标准路径；schema 与安全规则详见 [docs/AGENT-CONTEXT.md](docs/AGENT-CONTEXT.md)。
 
 ### 漏网域名学习（`learn`）
 
