@@ -32,7 +32,7 @@
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
 - 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态与运行时验证历史、一键 verified apply / 修复 / 回滚
-- 🤖 **本地 AI 控制平面上下文**（`agent-context`）：给 Claude Code / Codex 等本地 agent 读取稳定 schema 的脱敏 JSON，不暴露订阅、节点名、controller secret 或完整流量元数据
+- 🤖 **本地 AI 控制平面**（`agent-context` + `agent-plan`）：agent 读取稳定 schema 的脱敏上下文，再提交狭窄 JSON plan；ai-rulec 校验服务/出口/危险组后才 dry-run 或执行，不执行 AI 写出的任意 shell
 
 > **它不是什么**：不是规则仓库（仓库不含第三方规则文件），不提供代理节点或订阅，不托管 API Key。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
 
@@ -48,6 +48,7 @@
 | 生命周期管理 | ✗ | ✗ | apply / rollback / doctor / 后台服务全链路 |
 | 改动前后回归证明 | ✗ | ✗ | ✓ verified apply 冒烟对比 + 本地历史 + 可选自动回滚 |
 | 本地 AI 标准上下文 | ✗ | ✗ | ✓ 稳定 schema + 脱敏边界 + 安全规则 |
+| AI 提案的受控执行 | ✗ | ✗ | ✓ agent-plan 静态校验 + dry-run 默认 + verified apply/rollback |
 
 ## 快速开始
 
@@ -102,6 +103,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `health` | agent 连通性；`--consistency` 一致性审计 | `--compare`、`--proxy auto` |
 | `learn` | 查看连接采样学到的漏网域名候选 | `--json`、`--snippet` |
 | `agent-context` | 给本地 AI agent 的只读脱敏控制平面上下文 | `--latest`、`--refresh-health`、`--include-learned-domains` |
+| `agent-plan` | 校验/执行本地 AI 提交的狭窄 JSON 变更计划 | `validate`、`execute`、`--dry-run`、`--yes` |
 | `devprobe` | dev pack 服务端点探测（GitHub/npm/PyPI/Docker/HF…） | `--pack dev` |
 | `singbox` / `singbox-watch` / `surge` | 对应客户端的配置补丁与看护 | `--dry-run` |
 | `service` | 后台看护服务（launchd / systemd user / 计划任务） | `install` / `status` / `uninstall` |
@@ -147,11 +149,23 @@ ai-rulec agent-context --latest --refresh-health
 ai-rulec agent-context --latest --include-learned-domains
 ```
 
-默认不主动请求外部网络；`--refresh-health` 才会探测 agent 端点/CLI。schema v1 包含 system/profile/build/runtime/health/learn/capabilities/safety_rules：agent 能看到每个生成服务组当前走哪类出口、是否存在 url-test/fallback 风险、watch/provider cache/backup/verified-apply 历史摘要，以及各 AI CLI 的代理行为知识库。
+默认不主动请求外部网络；`--refresh-health` 才会探测 agent 端点/CLI。schema v1 包含 system/profile/build/runtime/health/learn/capabilities/safety_rules：agent 能看到每个生成服务组当前走哪类出口、是否存在 url-test/fallback 风险、watch/provider cache/backup/verified-apply/agent-plan 历史摘要，以及各 AI CLI 的代理行为知识库。
 
 脱敏边界是功能的一部分：home 路径折叠为 `~`，不输出 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 或 backup 路径；学习到的域名属于用户流量元数据，默认只给计数与服务归因，必须显式 `--include-learned-domains` 才输出。
 
 这不是沙箱：ai-rulec 无法阻止有 shell 权限的本地 agent 绕过接口直接改文件。它提供的是更安全、可审计、可验证的标准路径；schema 与安全规则详见 [docs/AGENT-CONTEXT.md](docs/AGENT-CONTEXT.md)。
+
+### 本地 AI 变更计划（`agent-plan`）
+
+只读上下文还不够：如果 agent 根据上下文提出「把 openai pin 到手动出口」，这个提案不应该变成一段任意 shell。`agent-plan` 把提案限制成一张 schema v1 JSON，先校验，再默认 dry-run：
+
+```bash
+ai-rulec agent-plan validate plan.json --latest
+ai-rulec agent-plan execute plan.json --latest --dry-run
+ai-rulec agent-plan execute plan.json --latest --yes
+```
+
+v1 只有 `apply` / `doctor` / `rollback` 三类动作，每张 plan 一个动作。`apply` 的 service 必须存在于当前 build，egress 必须是存在的 `select` 组或 `DIRECT`；具体订阅节点、`url-test` / `fallback` / `load-balance`、生成组保留前缀、未知字段和 shell-like 字符串都会被拒绝。真实 apply 默认走 backup、强制 mihomo 内核验证、core reload、verified runtime 与 auto-rollback（mihomo 不可用时不探测、不变更）；执行输出只给机器可读摘要，不暴露 backup 路径或 probe URL。完整 schema 与边界见 [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)。
 
 ### 漏网域名学习（`learn`）
 
@@ -195,7 +209,7 @@ ai-rulec agent-context --latest --include-learned-domains
 
 ```bash
 python3 scripts/check_secrets.py --history   # 敏感信息扫描（CI 同款）
-python3 -m unittest discover -s tests        # 全部单元测试（351）
+python3 -m unittest discover -s tests        # 全部单元测试（376）
 ./scripts/check.sh                           # compileall + unittest 封装
 ```
 
@@ -205,5 +219,6 @@ CI 三平台矩阵（ubuntu / windows / macos）见 [.github/workflows/ci.yml](.
 
 - [docs/PROJECT.md](docs/PROJECT.md)：定位、范围、差异点 · [docs/PLATFORMS.md](docs/PLATFORMS.md)：平台矩阵（含 [LINUX.md](docs/LINUX.md)、[WINDOWS.md](docs/WINDOWS.md)）
 - [docs/SIGNAL-CONSISTENCY.md](docs/SIGNAL-CONSISTENCY.md)：信号一致性原理 · [docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)：各 CLI 代理配法
+- [docs/AGENT-CONTEXT.md](docs/AGENT-CONTEXT.md)：本地 AI 只读上下文 · [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)：本地 AI 变更计划边界
 - [docs/SERVICE-PACKS.md](docs/SERVICE-PACKS.md)：pack 模型 · [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) / [docs/LICENSE-ASSESSMENT.md](docs/LICENSE-ASSESSMENT.md) / [docs/TRADEMARKS.md](docs/TRADEMARKS.md)：合规
 - [SECURITY.md](SECURITY.md) · [PRIVACY.md](PRIVACY.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [CHANGELOG.md](CHANGELOG.md)

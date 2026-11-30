@@ -24,10 +24,10 @@ ai-rulec agent-context --latest --include-learned-domains
 | `system` | OS、架构、Python 版本 |
 | `profile` | 当前 profile 的计数、client、生成服务组、每服务 egress、危险出口、warning/error |
 | `build` | 当前 build/out、catalog/coverage/meta 的存在性、时间、服务列表和计数 |
-| `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 历史摘要 |
+| `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 与 agent-plan 审计历史摘要 |
 | `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
 | `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
-| `capabilities` | 当前版本支持的只读/变更命令能力；`agent_plan` 尚未实现会如实标出 |
+| `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-plan` 的 validate/execute 入口 |
 | `safety_rules` | agent 必须遵守的边界与安全规则 |
 
 `profile.services` 是 agent 做出口判断的主要入口：
@@ -67,7 +67,7 @@ ai-rulec agent-context --latest --include-learned-domains
 agent 应遵守输出中的 `safety_rules`：
 
 1. 不直接编辑 profile、provider、订阅、备份或 ai-rulec state。
-2. 变更必须走 `ai-rulec apply --verify-runtime` 等受控命令，未来再走 `agent-plan validate/execute`。
+2. 变更优先表达为 `agent-plan` JSON，并经 `agent-plan validate/execute` 走 backup、内核验证与 verified runtime；不要为了绕过校验直接编辑或执行任意 shell。
 3. 不把 `url-test` / `fallback` / `load-balance` 当作长会话 AI 服务的最终出口，除非用户明确接受中途换 IP。
 4. 不把上下文、原始 profile、订阅、controller secret、节点名或学习到的流量元数据发给第三方。
 
@@ -76,3 +76,4 @@ agent 应遵守输出中的 `safety_rules`：
 - `status` 面向人，输出本地路径和诊断细节；`agent-context` 面向 agent，字段稳定且脱敏。
 - `health` 是主动探测命令；`agent-context` 默认不主动联网，`--refresh-health` 才把健康结果纳入同一上下文。
 - `learn` 面向人工审阅；`agent-context` 默认只暴露学习候选统计，避免 AI 无意识地扩散用户流量元数据。
+- `agent-plan` 是变更入口；`agent-context` 本身保持只读。两者配套时，AI 先读脱敏状态，再提交狭窄 JSON plan，由 ai-rulec 校验和执行。详见 [AGENT-PLAN.md](AGENT-PLAN.md)。

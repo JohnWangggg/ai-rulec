@@ -216,6 +216,12 @@ class UiLearnApiTests(unittest.TestCase):
                 "auto_rollback": {"ok": True},
                 "after": {"checks": [{"url": secretish_url}]},
             },
+            {
+                "type": "agent-plan",
+                "checked_at": "2026-02-01T10:01:00+08:00",
+                "mode": "dry-run",
+                "ok": True,
+            },
         ]
         (self.out / ui.HISTORY_FILE).write_text(
             "".join(json.dumps(event) + "\n" for event in events),
@@ -228,6 +234,7 @@ class UiLearnApiTests(unittest.TestCase):
         self.assertEqual(data["events"][0]["regressions"], 1)
         self.assertEqual(data["events"][0]["regression_ids"], ["intranet"])
         self.assertEqual(data["events"][0]["auto_rollback"], "restored")
+        self.assertEqual(len(data["events"]), 2)
         self.assertNotIn(secretish_url, json.dumps(data))
 
 

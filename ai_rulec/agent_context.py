@@ -72,7 +72,7 @@ def _redact_home_text(value: str) -> str:
     if home and home != "/":
         # Do not fold a suffix that merely appears inside a longer path
         # (/private/var/... when home is /var/...) or a sibling prefix
-        # (/home/user2 when home is /home/user).
+        # (/home/<other-user> when home is /home/<user>).
         pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(home) + r"(?![A-Za-z0-9_])")
         value = pattern.sub("~", value)
     return value
@@ -89,6 +89,11 @@ def _replace_text(value: Any, old: str | None, new: str) -> Any:
     if isinstance(value, dict):
         return {key: _replace_text(item, old, new) for key, item in value.items()}
     return value
+
+
+def redact_agent_value(value: Any) -> Any:
+    """Public recursively home-redacting helper shared by agent-facing commands."""
+    return _redact_value(value)
 
 
 def _redact_value(value: Any) -> Any:
@@ -326,6 +331,57 @@ def _runtime_history(path: Path, limit: int = RUNTIME_EVENT_LIMIT) -> dict[str, 
     }
 
 
+def _agent_plan_event_summary(event: dict[str, Any]) -> dict[str, Any]:
+    plan = event.get("plan") or {}
+    result = event.get("result") or {}
+    validation_errors = result.get("validation_errors") or []
+    return {
+        "checked_at": event.get("checked_at"),
+        "mode": event.get("mode"),
+        "ok": event.get("ok"),
+        "action": plan.get("action"),
+        "summary": plan.get("summary"),
+        "mapping": plan.get("mapping") or {},
+        "target": plan.get("target"),
+        "validation_errors": len(validation_errors),
+        "error_present": bool(event.get("error")),
+    }
+
+
+def _agent_plan_history(path: Path, limit: int = RUNTIME_EVENT_LIMIT) -> dict[str, Any]:
+    if not path.is_file():
+        return {"path": display_path(str(path)), "exists": False, "events": []}
+    try:
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 1024 * 1024), os.SEEK_SET)
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError as exc:
+        return {
+            "path": display_path(str(path)),
+            "exists": True,
+            "error": f"{type(exc).__name__}: {exc}",
+            "events": [],
+        }
+    events: list[dict[str, Any]] = []
+    for line in reversed(lines):
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(raw, dict) and raw.get("type") == "agent-plan":
+            events.append(_agent_plan_event_summary(raw))
+        if len(events) >= limit:
+            break
+    return {
+        "path": display_path(str(path)),
+        "exists": True,
+        "events": events,
+        "latest": events[0] if events else None,
+    }
+
+
 def _controller_summary(config_path: object) -> dict[str, Any]:
     if not config_path:
         return {"configured": False, "supported": False, "reason": "runtime config.yaml not found"}
@@ -374,6 +430,7 @@ def _runtime_section(
     meta_path: Path,
 ) -> dict[str, Any]:
     history = _runtime_history(history_path_for_meta(meta_path))
+    plan_history = _agent_plan_history(paths.agent_plan_history_for_meta(meta_path))
     if status is None:
         return {
             "profile_attached": False,
@@ -396,6 +453,7 @@ def _runtime_section(
                 "rules": {"count": 0, "latest_age_seconds": None},
             },
             "verified_apply_history": history,
+            "agent_plan_history": plan_history,
         }
     cache = status.get("cache") or {}
     watch = status.get("watch") or {}
@@ -421,6 +479,7 @@ def _runtime_section(
         },
         "backups": _backup_summary(str(status.get("profile"))),
         "verified_apply_history": history,
+        "agent_plan_history": plan_history,
     }
 
 
@@ -690,21 +749,25 @@ def build_agent_context(
                 "ai-rulec health --list",
                 "ai-rulec health --json",
                 "ai-rulec learn --json",
+                "ai-rulec agent-plan validate PLAN --latest",
             ],
             "mutations": [
-                "ai-rulec apply --latest --verify-runtime",
-                "ai-rulec doctor --latest --fix",
-                "ai-rulec rollback --latest",
+                "ai-rulec agent-plan execute PLAN --latest --dry-run",
+                "ai-rulec agent-plan execute PLAN --latest --yes",
             ],
             "verified_apply": True,
             "auto_rollback": True,
-            "agent_plan": False,
-            "agent_plan_note": "structured agent-plan validate/execute is not implemented in this version",
+            "agent_plan": True,
+            "agent_plan_commands": [
+                "ai-rulec agent-plan validate PLAN --latest",
+                "ai-rulec agent-plan execute PLAN --latest --dry-run",
+                "ai-rulec agent-plan execute PLAN --latest --yes",
+            ],
         },
         "safety_rules": [
             "Use this context as evidence, not as proof of account safety or proxy correctness.",
             "Do not edit proxy profiles, rule providers, subscription files, backups, or ai-rulec state files directly.",
-            "Propose changes in terms of ai-rulec commands or a future ai-rulec-plan; mutations must go through apply validation, backup, and verified runtime checks.",
+            "Propose changes as a validated ai-rulec-plan whenever possible; mutations must go through plan validation, backup, and verified runtime checks.",
             "Do not reference url-test, fallback, or load-balance groups as final service egress unless the user explicitly accepts mid-session exit-IP changes.",
             "Do not send this context, raw profiles, subscription content, controller secrets, node names, or learned traffic metadata to third-party services.",
             "Learned domains are user traffic metadata; they are hidden unless the operator explicitly passed --include-learned-domains.",

@@ -1,0 +1,418 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+from ai_rulec.agent_plan import execute_plan, load_plan, validate_plan
+
+
+def write_yaml(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def make_layout(root: Path) -> tuple[Path, Path]:
+    profile = root / "profiles" / "demo.yaml"
+    write_yaml(
+        profile,
+        {
+            "mixed-port": 65001,
+            "proxy-groups": [
+                {"name": "手动选择", "type": "select", "proxies": ["DIRECT"]},
+                {"name": "自动选择", "type": "url-test", "proxies": ["DIRECT"]},
+            ],
+            "rules": ["MATCH,DIRECT"],
+        },
+    )
+    write_yaml(root / "config.yaml", {"mixed-port": 65001})
+
+    out = root / "out"
+    write_text(out / "AI-Rules" / "openai.yaml", "payload:\n  - DOMAIN-SUFFIX,openai.example\n")
+    meta = out / "mihomo-meta.yaml"
+    write_yaml(
+        meta,
+        {
+            "rule-providers": {
+                "openai": {
+                    "type": "file",
+                    "behavior": "classical",
+                    "format": "yaml",
+                    "path": "./AI-Rules/openai.yaml",
+                }
+            },
+            "proxy-groups": [{"name": "AI-openai", "type": "select", "proxies": ["DIRECT"]}],
+            "rules": ["RULE-SET,openai,AI-openai"],
+        },
+    )
+    return profile, meta
+
+
+def apply_plan(egress: str = "手动选择", **extra):
+    action = {"type": "apply", "mapping": {"openai": egress}}
+    action.update(extra.pop("action", {}))
+    plan = {
+        "schema_version": 1,
+        "kind": "ai-rulec-plan",
+        "summary": "pin openai to a manual exit",
+        "actions": [action],
+    }
+    plan.update(extra)
+    return plan
+
+
+def sample(ok: bool) -> dict:
+    return {
+        "proxy": "127.0.0.1:65001",
+        "proxy_listening": True,
+        "proxy_unavailable": False,
+        "checks": [
+            {
+                "id": "generate204",
+                "ok": ok,
+                "status": 204 if ok else None,
+                "error_type": None if ok else "connect_error",
+            }
+        ],
+        "summary": {"total": 1, "ok": 1 if ok else 0, "failed": 0 if ok else 1, "skipped": 0},
+    }
+
+
+class AgentPlanValidationTests(unittest.TestCase):
+    def validate(self, plan: dict, profile: Path, meta: Path):
+        return validate_plan(plan, profile_path=profile, meta_path=meta)
+
+    def test_valid_apply_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            report, action = self.validate(apply_plan(), profile, meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertEqual(report["warnings"], [])
+            self.assertEqual(action["mapping"], {"openai": "手动选择"})
+            self.assertTrue(action["verify_runtime"])
+
+    def test_rejects_auto_switch_and_concrete_node_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            report, action = self.validate(apply_plan("自动选择"), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            self.assertTrue(any("url-test" in error for error in report["errors"]))
+
+            data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            data["proxies"] = [{"name": "Secret Node", "type": "ss"}]
+            write_yaml(profile, data)
+            report, _action = self.validate(apply_plan("Secret Node"), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("concrete proxy-node" in error for error in report["errors"]))
+
+    def test_rejects_partial_mapping_that_would_inherit_inferred_auto_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_text(meta.parent / "AI-Rules" / "anthropic.yaml", "payload:\n  - DOMAIN-SUFFIX,anthropic.example\n")
+            data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            data["rule-providers"]["anthropic"] = {
+                "type": "file",
+                "behavior": "classical",
+                "format": "yaml",
+                "path": "./AI-Rules/anthropic.yaml",
+            }
+            data["proxy-groups"].append({"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]})
+            data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(meta, data)
+
+            report, _action = self.validate(apply_plan(), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("unmapped services would inherit" in error for error in report["errors"]))
+
+            plan = apply_plan(action={"target": "手动选择"})
+            report, action = self.validate(plan, profile, meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertEqual(action["target"], "手动选择")
+
+    def test_rejects_generated_prefix_even_before_rules_exist(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            data["proxy-groups"].append({"name": "AI", "type": "select", "proxies": ["DIRECT"]})
+            write_yaml(profile, data)
+            report, _action = self.validate(apply_plan("AI"), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("reserved for ai-rulec-generated" in error for error in report["errors"]))
+
+    def test_rejects_disabled_runtime_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            report, _action = self.validate(
+                apply_plan(action={"verify_runtime": False}), profile, meta
+            )
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("verify_runtime must be true" in error for error in report["errors"]))
+
+    def test_rejects_unknown_fields_shellish_values_and_unknown_services(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            bad = apply_plan(action={"unexpected": True})
+            bad["actions"][0]["mapping"] = {
+                "unknown": "手动选择",
+                "openai": "手动选择;rm -rf /",
+            }
+            report, _action = self.validate(bad, profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("unknown field" in error for error in report["errors"]))
+            self.assertTrue(any("not present in the current build meta" in error for error in report["errors"]))
+            self.assertTrue(any("shell-like" in error for error in report["errors"]))
+
+            bad_top = apply_plan()
+            bad_top["unexpected"] = True
+            report, _action = self.validate(bad_top, profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("unknown top-level" in error for error in report["errors"]))
+
+            bad_version = apply_plan()
+            bad_version["schema_version"] = True
+            report, _action = self.validate(bad_version, profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("integer 1" in error for error in report["errors"]))
+
+    def test_invalid_profile_yaml_does_not_echo_source_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_text(
+                profile,
+                "proxies:\n"
+                "  - name: SecretNodeName\n"
+                "    server: secret-host.example\n"
+                " bad-indent: true\n",
+            )
+            report, action = self.validate(apply_plan(), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            rendered = json.dumps(report, ensure_ascii=False)
+            self.assertIn("source excerpt redacted", rendered)
+            self.assertNotIn("SecretNodeName", rendered)
+            self.assertNotIn("secret-host.example", rendered)
+
+    def test_requires_exactly_one_action_and_rejects_duplicate_json_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            plan = apply_plan()
+            plan["actions"].append({"type": "doctor"})
+            report, _action = self.validate(plan, profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("exactly one action" in error for error in report["errors"]))
+
+            path = Path(tmp) / "dup.json"
+            path.write_text(
+                '{"schema_version":1,"schema_version":1,"kind":"ai-rulec-plan","actions":[]}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "duplicate JSON object key"):
+                load_plan(path)
+
+
+class AgentPlanExecutionTests(unittest.TestCase):
+    def test_execute_defaults_to_dry_run_and_does_not_mutate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            before = profile.read_text(encoding="utf-8")
+            result = execute_plan(apply_plan(), profile_path=profile, meta_path=meta)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["mode"], "dry-run")
+            self.assertTrue(result["yes_required"])
+            self.assertEqual(result["result"]["runtime"]["status"], "skipped")
+            self.assertEqual(profile.read_text(encoding="utf-8"), before)
+            history = meta.parent / "agent-plan-history.jsonl"
+            audit = json.loads(history.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(audit["type"], "agent-plan")
+            self.assertEqual(audit["mode"], "dry-run")
+            self.assertTrue(audit["ok"])
+            self.assertEqual(audit["plan"]["summary"], "pin openai to a manual exit")
+
+    def test_execute_validation_failure_is_audited_without_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            before = profile.read_text(encoding="utf-8")
+            result = execute_plan(apply_plan("自动选择"), profile_path=profile, meta_path=meta, yes=True)
+            self.assertFalse(result["ok"])
+            self.assertFalse(result["valid"])
+            self.assertEqual(result["error"], "plan validation failed")
+            self.assertEqual(profile.read_text(encoding="utf-8"), before)
+            history = meta.parent / "agent-plan-history.jsonl"
+            audit = json.loads(history.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(audit["type"], "agent-plan")
+            self.assertEqual(audit["mode"], "execute")
+            self.assertFalse(audit["ok"])
+            self.assertEqual(audit["plan"]["action"], "apply")
+            self.assertTrue(audit["result"]["validation_errors"])
+
+    def test_execute_yes_applies_backup_and_redacts_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=("/mock/mihomo", None),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan.capture_sample",
+                    side_effect=[sample(True), sample(True)],
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan.reload_core_for_profile",
+                    return_value={"reloaded": False, "reason": "controller unavailable"},
+                ),
+                mock.patch("ai_rulec.agent_plan.time.sleep", return_value=None),
+            ):
+                result = execute_plan(apply_plan(), profile_path=profile, meta_path=meta, yes=True)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["mode"], "execute")
+            self.assertTrue(result["result"]["backup_created"])
+            self.assertIn("AI-openai", profile.read_text(encoding="utf-8"))
+            rendered = json.dumps(result, ensure_ascii=False)
+            self.assertNotIn(".backup.", rendered)
+
+    def test_real_apply_requires_mihomo_before_probe_or_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            before = profile.read_text(encoding="utf-8")
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=(None, "mihomo not found"),
+                ),
+                mock.patch("ai_rulec.agent_plan.capture_sample") as capture,
+                mock.patch("ai_rulec.agent_plan.apply_profile") as apply,
+            ):
+                result = execute_plan(apply_plan(), profile_path=profile, meta_path=meta, yes=True)
+            self.assertFalse(result["ok"])
+            self.assertIn("mihomo validation is required", result["error"])
+            capture.assert_not_called()
+            apply.assert_not_called()
+            self.assertEqual(profile.read_text(encoding="utf-8"), before)
+            audit_path = meta.parent / "agent-plan-history.jsonl"
+            audit = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertFalse(audit["ok"])
+            self.assertEqual(audit["mode"], "execute")
+
+    def test_execute_error_does_not_echo_validator_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=("/mock/mihomo", None),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan.capture_sample",
+                    return_value=sample(True),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan.apply_profile",
+                    side_effect=ValueError(
+                        "mihomo validation failed: node SecretNodeName rejected\n"
+                        "server secret-host.example leaked"
+                    ),
+                ),
+            ):
+                result = execute_plan(apply_plan(), profile_path=profile, meta_path=meta, yes=True)
+            self.assertFalse(result["ok"])
+            self.assertIn("validator output redacted", result["error"])
+            rendered = json.dumps(result, ensure_ascii=False)
+            self.assertNotIn("SecretNodeName", rendered)
+            self.assertNotIn("secret-host.example", rendered)
+
+    def test_runtime_regression_auto_rolls_back_and_returns_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            plan = apply_plan(action={"verify_runtime": True, "auto_rollback": True})
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=("/mock/mihomo", None),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan.capture_sample",
+                    side_effect=[sample(True), sample(False), sample(True)],
+                ) as capture,
+                mock.patch(
+                    "ai_rulec.agent_plan.reload_core_for_profile",
+                    return_value={"reloaded": True, "reason": "reloaded"},
+                ),
+                mock.patch("ai_rulec.agent_plan.time.sleep", return_value=None),
+            ):
+                result = execute_plan(plan, profile_path=profile, meta_path=meta, yes=True)
+            self.assertFalse(result["ok"])
+            runtime = result["result"]["runtime"]
+            self.assertEqual(runtime["status"], "fail")
+            self.assertEqual(runtime["regressions"]["count"], 1)
+            self.assertEqual(runtime["auto_rollback"], "restored")
+            self.assertEqual(capture.call_count, 3)
+            self.assertNotIn("AI-openai", profile.read_text(encoding="utf-8"))
+            history = meta.parent / "runtime-history.jsonl"
+            audit_history = meta.parent / "agent-plan-history.jsonl"
+            self.assertTrue(history.is_file())
+            self.assertTrue(audit_history.is_file())
+            records = [
+                json.loads(line)
+                for line in history.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertFalse(any(record.get("type") == "agent-plan" for record in records))
+            verified = next(record for record in records if record["type"] == "verified-apply")
+            self.assertEqual(verified["source"], "agent-plan")
+            self.assertEqual(verified["plan"]["summary"], "pin openai to a manual exit")
+            self.assertEqual(verified["plan"]["mapping"], {"openai": "手动选择"})
+            self.assertIn("auto_rollback", verified)
+            audit_records = [
+                json.loads(line)
+                for line in audit_history.read_text(encoding="utf-8").splitlines()
+            ]
+            audit = audit_records[-1]
+            self.assertEqual(audit["type"], "agent-plan")
+            self.assertEqual(audit["mode"], "execute")
+            self.assertFalse(audit["ok"])
+            self.assertEqual(audit["plan"]["action"], "apply")
+
+    def test_doctor_and_rollback_actions_are_validated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            doctor = {
+                "schema_version": 1,
+                "kind": "ai-rulec-plan",
+                "actions": [{"type": "doctor", "fix": False}],
+            }
+            report, action = validate_plan(doctor, profile_path=profile, meta_path=meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertEqual(action["fix"], False)
+            result = execute_plan(doctor, profile_path=profile, meta_path=meta)
+            self.assertEqual(result["mode"], "dry-run")
+            self.assertIn("cache", result["result"])
+
+            rollback = {
+                "schema_version": 1,
+                "kind": "ai-rulec-plan",
+                "actions": [{"type": "rollback", "restore_rules": True}],
+            }
+            report, action = validate_plan(rollback, profile_path=profile, meta_path=meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertEqual(action["restore_rules"], True)
+
+            missing_meta = Path(tmp) / "missing-meta.yaml"
+            report, _action = validate_plan(doctor, profile_path=profile, meta_path=missing_meta)
+            self.assertTrue(report["valid"], report["errors"])
+            report, _action = validate_plan(apply_plan(), profile_path=profile, meta_path=missing_meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("cannot read build meta" in error for error in report["errors"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

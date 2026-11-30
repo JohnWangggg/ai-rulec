@@ -205,6 +205,28 @@ class AgentContextTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            (out / "agent-plan-history.jsonl").write_text(
+                json.dumps(
+                    {
+                        "type": "agent-plan",
+                        "checked_at": "2026-01-01T00:02:00+00:00",
+                        "mode": "execute",
+                        "ok": False,
+                        "profile": str(profile),
+                        "plan": {
+                            "summary": "pin openai",
+                            "action": "apply",
+                            "mapping": {"openai": "手动选择"},
+                            "target": None,
+                        },
+                        "result": {"validation_errors": ["unsafe egress"]},
+                        "error": "runtime regression with " + backup_path,
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
             context = build_agent_context(profile, out=out, meta=meta)
             latest = context["runtime"]["verified_apply_history"]["latest"]
             self.assertEqual(latest["status"], "fail")
@@ -216,6 +238,12 @@ class AgentContextTests(unittest.TestCase):
             self.assertNotIn("proxy-user", rendered)
             self.assertNotIn("token=abc", rendered)
             self.assertNotIn("demo.yaml.bak.1", rendered)
+            plan_latest = context["runtime"]["agent_plan_history"]["latest"]
+            self.assertEqual(plan_latest["action"], "apply")
+            self.assertEqual(plan_latest["mapping"], {"openai": "手动选择"})
+            self.assertEqual(plan_latest["validation_errors"], 1)
+            self.assertTrue(plan_latest["error_present"])
+            self.assertNotIn("runtime regression", json.dumps(plan_latest))
 
     def test_refresh_health_without_profile_and_redacts_proxy_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

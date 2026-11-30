@@ -12,6 +12,7 @@ __pycache__/
 .ai-rulec-watch.json
 .ai-rulec-watch.lock
 runtime-history.jsonl
+agent-plan-history.jsonl
 
 # Local-only audit notes; never published.
 docs/AUDIT.md

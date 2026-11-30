@@ -170,13 +170,15 @@ def _runtime_payload(limit: int = 8) -> dict[str, object]:
             fh.seek(0, os.SEEK_END)
             size = fh.tell()
             fh.seek(max(0, size - 1024 * 1024), os.SEEK_SET)
-            lines = fh.read().decode("utf-8", "replace").splitlines()[-limit:]
+            lines = fh.read().decode("utf-8", "replace").splitlines()[-(limit * 4):]
     except OSError as exc:
         return {"ok": False, "missing": False, "path": str(path), "error": str(exc), "events": []}
     for line in reversed(lines):
         try:
             event = json.loads(line)
         except ValueError:
+            continue
+        if event.get("type") != "verified-apply":
             continue
         regressions = event.get("regressions") or []
         improvements = event.get("improvements") or []
@@ -196,6 +198,8 @@ def _runtime_payload(limit: int = 8) -> dict[str, object]:
                 "proxy": event.get("proxy"),
             }
         )
+        if len(events) >= limit:
+            break
     return {"ok": True, "missing": False, "path": str(path), "events": events}
 
 

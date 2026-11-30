@@ -19,6 +19,7 @@ from . import platforms
 
 STATE_ENV = "AI_RULEC_STATE"
 LAST_BUILD = "last-build.json"
+AGENT_PLAN_HISTORY = "agent-plan-history.jsonl"
 MIHOMO_HINT = (
     "install it (macOS: brew install mihomo; other: "
     "https://github.com/MetaCubeX/mihomo/releases) or pass --mihomo PATH"
@@ -75,6 +76,11 @@ def resolve_meta(explicit: str | Path | None = None) -> Path:
     if explicit:
         return Path(explicit).expanduser()
     return resolve_out() / "mihomo-meta.yaml"
+
+
+def agent_plan_history_for_meta(meta_path: str | Path) -> Path:
+    """Audit JSONL for agent-plan executions, beside the build meta file."""
+    return Path(meta_path).expanduser().resolve().parent / AGENT_PLAN_HISTORY
 
 
 def mihomo_binary(explicit: str | Path | None = None) -> tuple[str | None, str | None]:

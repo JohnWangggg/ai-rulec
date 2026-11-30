@@ -15,6 +15,7 @@ import yaml
 from . import __version__, defaults, paths
 from . import service as service_backend
 from .agent_context import build_agent_context
+from .agent_plan import execute_plan, load_plan, validate_plan
 from .catalog import build_catalog
 from .emit import emit_all
 from .consistency import audit_consistency, load_services
@@ -1212,6 +1213,46 @@ def _agent_context(args: argparse.Namespace) -> int:
     return 1 if args.profile and profile_error else 0
 
 
+def _agent_plan(args: argparse.Namespace) -> int:
+    profile = args.profile
+    if args.latest and not profile:
+        profile = _latest_profile(
+            discover_profiles(extra=args.profile_root), "agent-plan"
+        )
+    if not profile:
+        raise SystemExit("agent-plan: pass --profile PATH or --latest")
+    if args.plan_command == "execute" and args.yes and args.dry_run:
+        raise SystemExit("agent-plan execute: --yes and --dry-run are mutually exclusive")
+
+    try:
+        plan = load_plan(args.plan)
+    except ValueError as exc:
+        failure = {
+            "schema_version": 1,
+            "kind": "ai-rulec-plan-validation" if args.plan_command == "validate" else "ai-rulec-plan-execution",
+            "valid": False,
+            "ok": False,
+            "errors": [str(exc)],
+        }
+        print(json.dumps(failure, ensure_ascii=False, indent=2, sort_keys=True))
+        return 1
+
+    meta_path = paths.resolve_meta(args.meta)
+    if args.plan_command == "validate":
+        report, _action = validate_plan(plan, profile_path=profile, meta_path=meta_path)
+        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0 if report["valid"] else 1
+
+    report = execute_plan(
+        plan,
+        profile_path=profile,
+        meta_path=meta_path,
+        yes=bool(args.yes),
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0 if report.get("ok") else 1
+
+
 def _status(args: argparse.Namespace) -> int:
     profile = args.profile
     if args.latest and not profile:
@@ -2092,6 +2133,26 @@ def main(argv: list[str] | None = None) -> int:
         help="include learned domain candidates (user traffic metadata; hidden by default)",
     )
     agent_context.set_defaults(func=_agent_context)
+
+    agent_plan = sub.add_parser(
+        "agent-plan",
+        help="validate or execute a narrow machine-generated ai-rulec plan",
+    )
+    plan_sub = agent_plan.add_subparsers(dest="plan_command", required=True)
+    for command, help_text in (
+        ("validate", "validate a plan without changing anything"),
+        ("execute", "execute one validated action; dry-run unless --yes is given"),
+    ):
+        action = plan_sub.add_parser(command, help=help_text)
+        action.add_argument("plan", help="plan JSON file")
+        action.add_argument("--profile", default=None, help="target profile path")
+        action.add_argument("--latest", action="store_true")
+        action.add_argument("--profile-root", action="append", default=[])
+        action.add_argument("--meta", default=None, help="mihomo meta YAML (default: <out>/mihomo-meta.yaml)")
+        if command == "execute":
+            action.add_argument("--dry-run", action="store_true", help="force dry-run (already the default without --yes)")
+            action.add_argument("--yes", action="store_true", help="perform the validated mutation")
+        action.set_defaults(func=_agent_plan)
 
     verify = sub.add_parser("verify", help="validate emitted configs and providers")
     verify.add_argument("--out", default=None, help="build directory (default: ./out or the last build)")

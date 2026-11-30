@@ -10,6 +10,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 - `health` / `status --health` / `agent-context --refresh-health`：对 agents 配置（内置 `ai_rulec/data/agents.yaml`，可被 `config/agents.yaml` 覆盖）中的端点做请求，并可经本机代理。`agent-context` 不加该开关时只读本地文件/检查本机端口，不主动请求外部网络。
 - `devprobe`：按 pack 声明请求 GitHub / npm / PyPI / Docker Hub / Hugging Face，GitHub 还会执行本机 `git ls-remote`；`--proxy auto` 时经本机代理。
 - `apply --verify-runtime` / `--auto-rollback`：对少量固定 canary 和用户显式追加的 `--runtime-check` URL 做 HTTP 冒烟请求，默认经目标 profile 的 mixed-port。
+- `agent-plan execute` 中的 `apply` action：真实执行时必须运行 verified runtime canary；plan 本身是本地 JSON，`validate` 不主动请求外部网络。
 - `verify`：调用本机 `mihomo`、`sing-box`、`surge-cli`，不主动上传配置。
 - `ui`：只绑定 `127.0.0.1`（可用 `--port` 换端口），每次启动生成随机 token 并作为 URL 参数打印到终端；token 不写盘，也不对外暴露。
 
@@ -33,6 +34,8 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 日志可能包含本机路径、域名、状态码和错误文本；默认不记录 API key、Cookie、订阅 URL。分享日志前仍建议脱敏。
 
 `agent-context` 本身不写文件，但会把脱敏后的本地控制平面状态打印到 stdout；调用它的 AI harness/终端可能自行记录。输出会折叠 home 路径，并排除 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 与 backup 路径；learned domains 默认隐藏，只有显式 `--include-learned-domains` 才输出。它仍可能包含 profile 文件名、策略组名、服务归属、计数和 warning/error 文本，不要把输出原样转发给不可信第三方。
+
+`agent-plan validate` 只读 plan/profile/build meta，不写文件。`agent-plan execute` 的真实 apply/rollback/doctor 会执行对应本地 mutation；其 stdout 是面向 agent 的摘要，不输出 backup 文件路径、精确 rollback shell 或 probe URL，但可能包含 profile 路径、服务名和策略组名。verified apply 部分仍会把脱敏 probe 结果写入本机 `runtime-history.jsonl`，并标记 `source: agent-plan`；每次成功解析的 execute 调用还会向本机 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary/action/mode 与结果摘要。
 
 ## 不会做什么
 

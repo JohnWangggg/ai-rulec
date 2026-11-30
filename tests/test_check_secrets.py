@@ -22,9 +22,21 @@ class ScanTextTests(unittest.TestCase):
         self.assertTrue(any("email:" in hit for hit in hits))
 
     def test_reserved_documentation_addresses_are_not_flagged(self) -> None:
-        for host in ("example.com", "example.net", "example.org", "service.test"):
+        for host in ("example.com", "example.net", "example.org", "service.test", "host.example"):
             address = "someone" + "@" + host
             self.assertEqual(scanner.scan_text(f"mail: {address}", "x"), [])
+
+    def test_linux_home_paths_are_flagged_even_for_common_usernames(self) -> None:
+        for username in ("user", "user2", "johnwang"):
+            home = "/home/" + username
+            hits = scanner.scan_text(f"config: {home}/project/config.yaml", "x")
+            self.assertTrue(any("absolute-home" in hit for hit in hits))
+        self.assertEqual(scanner.scan_text("# /home/<user2> vs /home/<user>", "x"), [])
+
+    def test_legacy_home_prefix_explanation_placeholder_is_narrowly_exempt(self) -> None:
+        user = "/home/" + "user"
+        user2 = "/home/" + "user2"
+        self.assertEqual(scanner.scan_text(f"# ({user2} when home is {user})", "x"), [])
 
     def test_a_github_noreply_address_is_not_flagged(self) -> None:
         hits = scanner.scan_text(

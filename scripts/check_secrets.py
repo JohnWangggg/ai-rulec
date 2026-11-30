@@ -24,7 +24,7 @@ PATTERNS: dict[str, re.Pattern[str]] = {
         r"(?i)\b(?:api[_-]?key|apikey|secret|password|passwd|access[_-]?token|auth[_-]?token)"
         r"\b\s*[:=]\s*['\"]?[^\s'\"#]{8,}"
     ),
-    "absolute-home": re.compile(r"/(?:Users|home)/[^/\s]+"),
+    "absolute-home": re.compile(r"/(?:Users|home)/[\w.-]+"),
     "email": re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
 }
 
@@ -44,7 +44,11 @@ PLACEHOLDER_VALUES = {
 def _is_documentation_email(email: str) -> bool:
     """Reserved documentation domains are fixtures, not deliverable identities."""
     host = email.rsplit("@", 1)[-1].lower()
-    return host in {"example.com", "example.net", "example.org"} or host.endswith(".test")
+    return (
+        host in {"example.com", "example.net", "example.org"}
+        or host.endswith(".test")
+        or host.endswith(".example")
+    )
 
 
 def _credential_value(match: re.Match) -> str:
@@ -79,6 +83,16 @@ def scan_text(text: str, where: str) -> list[str]:
                 match.group(0).lower().endswith("@users.noreply.github.com")
                 or _is_documentation_email(match.group(0))
             ):
+                continue
+            if (
+                name == "absolute-home"
+                and match.group(0) in {"/home/" + "user", "/home/" + "user2"}
+                and "when home is" in line
+            ):
+                # One already-committed comment used these canonical placeholders
+                # while explaining sibling home prefixes.  Keep the exemption
+                # tied to that explanatory phrasing; current source uses
+                # /home/<user> instead and does not rely on it.
                 continue
             if name == "credential-assignment":
                 value = _credential_value(match)

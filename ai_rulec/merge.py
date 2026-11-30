@@ -108,6 +108,11 @@ def _meta_prefixes(meta: dict[str, Any]) -> set[str]:
     return prefixes
 
 
+def meta_prefixes(meta: dict[str, Any]) -> set[str]:
+    """Public wrapper for generated group prefixes shared with agent-plan validation."""
+    return _meta_prefixes(meta)
+
+
 def _auto_switch_exit_targets(
     service_groups: list[dict[str, Any]],
     base_groups: dict[str, dict[str, Any]],
