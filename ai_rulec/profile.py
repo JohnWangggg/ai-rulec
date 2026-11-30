@@ -14,7 +14,7 @@ from typing import Any
 import yaml
 
 from . import platforms
-from .merge import infer_target, merge_profile
+from .merge import find_profile_auto_switch_exit_targets, infer_target, merge_profile
 from .paths import mihomo_binary as _mihomo_binary
 
 
@@ -122,6 +122,7 @@ def inspect_profile(path: str | Path) -> dict[str, Any]:
         "ai_groups": ai_groups,
         "managed": managed,
         "target_hint": infer_target(data),
+        "dangerous_exit_targets": find_profile_auto_switch_exit_targets(data),
     }
 
 

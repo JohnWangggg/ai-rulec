@@ -55,6 +55,42 @@ class StatusReportTests(unittest.TestCase):
             occurrences = report["errors"].count("runtime config.yaml not found")
             self.assertEqual(occurrences, 1, report["errors"])
 
+    def test_status_surfaces_existing_auto_switch_exit_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, profile = make_home(Path(tmp))
+            profile.write_text(
+                yaml.safe_dump(
+                    {
+                        "proxies": [],
+                        "proxy-groups": [
+                            {
+                                "name": "自动选择",
+                                "type": "url-test",
+                                "proxies": ["DIRECT"],
+                            },
+                            {
+                                "name": "AI-openai",
+                                "type": "select",
+                                "proxies": ["自动选择", "DIRECT"],
+                            },
+                        ],
+                        "rules": ["RULE-SET,openai,AI-openai", "MATCH,DIRECT"],
+                    },
+                    allow_unicode=True,
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            report = profile_status(str(profile), state_path=str(root / "watch.json"))
+            self.assertEqual(
+                report["profile_info"]["dangerous_exit_targets"],
+                [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+            )
+            self.assertTrue(
+                any("auto-switching" in warning for warning in report["warnings"]),
+                report["warnings"],
+            )
+
 
 class WatchLivenessTests(unittest.TestCase):
     def test_skipped_cycle_stamps_last_seen(self) -> None:

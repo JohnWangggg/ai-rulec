@@ -9,7 +9,12 @@ from pathlib import Path
 
 import yaml
 
-from ai_rulec.merge import infer_target, merge_profile, parse_target_map
+from ai_rulec.merge import (
+    find_profile_auto_switch_exit_targets,
+    infer_target,
+    merge_profile,
+    parse_target_map,
+)
 from ai_rulec.normalize import (
     classify_role,
     is_shared_apex,
@@ -258,6 +263,27 @@ class EgressTests(unittest.TestCase):
         )
         self.assertEqual(report["dangerous_exit_targets"], [])
         self.assertEqual(report["warnings"], [])
+
+    def test_existing_profile_scanner_detects_custom_pack_prefix(self) -> None:
+        profile = base_config()
+        profile["proxy-groups"] += [
+            {"name": "自动选择", "type": "load-balance", "proxies": ["PROXY"]},
+            {"name": "EDGE-openai", "type": "select", "proxies": ["自动选择", "DIRECT"]},
+        ]
+        profile["rules"] = ["RULE-SET,openai,EDGE-openai", "MATCH,DIRECT"]
+        self.assertEqual(
+            find_profile_auto_switch_exit_targets(profile),
+            [{"group": "EDGE-openai", "target": "自动选择", "type": "load-balance"}],
+        )
+
+    def test_existing_profile_scanner_ignores_unrelated_ruleset_groups(self) -> None:
+        profile = base_config()
+        profile["proxy-groups"] += [
+            {"name": "自动选择", "type": "url-test", "proxies": ["PROXY"]},
+            {"name": "Not-Generated", "type": "select", "proxies": ["自动选择", "DIRECT"]},
+        ]
+        profile["rules"] = ["RULE-SET,other,Not-Generated", "MATCH,DIRECT"]
+        self.assertEqual(find_profile_auto_switch_exit_targets(profile), [])
 
     def test_preserved_auto_switch_reference_warns_on_reapply(self) -> None:
         base = base_config()

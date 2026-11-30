@@ -28,7 +28,7 @@
 - 🛡️ **看护**：后台监控配置文件，订阅更新冲掉 `AI-*` 组就自动补回；写入前用内核校验（`mihomo -t` / `sing-box check`），自动备份，可一键 `rollback`
 - 🩺 **一致性审计**（`health --consistency`）：同一服务多域名分别抓出口 IP，偏离域名直接点名——这是**漏分流规则的铁证**，也是本项目独有的检测（竞对检测工具都是浏览器视角，看不到 CLI agent 的出口）
 - 🔍 **漏网学习**（`learn`）：watch 采样 mihomo `/connections`，把走了 DIRECT/MATCH 的疑似 AI 域名攒成候选清单——把「看连接日志手动补域名」这件苦差自动化
-- ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 直接告警
+- ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
 - 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态、一键 apply / 修复 / 回滚
 
@@ -150,7 +150,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 - 客户端配置目录是候选猜测，以 `discover` 输出为准，必要时 `--root` 指定
 - 探针只做 DNS/TLS/HTTP 可达性，不做账号/区域级验证；`mihomo -t` 只验证配置可加载，不验证路由语义
 - 后台服务只管规则和缓存的生命周期，不会替你点 FlClash 的启动按钮
-- 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若 AI/DEV 组最终第一跳指向自动切换组，`apply` 会告警但不替你改写订阅组
+- 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若 AI/DEV 组直接引用自动切换组，`apply` / `status` 会告警但不替你改写订阅组；嵌套在 selector 里的自动组无法静态判定
 
 ## 开发与测试
 

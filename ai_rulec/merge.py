@@ -109,7 +109,7 @@ def _auto_switch_exit_targets(
     """Direct references from generated groups to client-side auto-switching groups.
 
     The generated AI/DEV groups themselves are always ``select``.  The remaining
-    risk is their first hop: ``apply --map openai=自动选择`` (or a preserved
+    risk is a direct reference: ``apply --map openai=自动选择`` (or a preserved
     re-apply) can point them at a subscription group that re-picks a node and
     changes the exit IP mid-session.  That target belongs to the client's base
     profile, so artifact-level ``verify`` cannot see it; the merge can.
@@ -134,6 +134,61 @@ def _auto_switch_exit_targets(
                 {"group": group_name, "target": target, "type": target_type}
             )
     return findings
+
+
+def auto_switch_exit_warning(item: dict[str, str]) -> str:
+    """Human warning shared by apply/watch/status for one risky egress hop."""
+    return (
+        f"{item['group']} can route through {item['target']}, a {item['type']} "
+        "proxy-group: auto-switching can change the exit IP mid-session, "
+        "breaking AI/Dev streaming responses and tripping service risk control; "
+        "map the service to a select group or pin a node instead"
+    )
+
+
+def find_profile_auto_switch_exit_targets(
+    data: dict[str, Any],
+) -> list[dict[str, str]]:
+    """Find generated service groups in an existing profile that reference
+    client-side auto-switching groups.
+
+    Merge-time checks see the freshly generated groups.  Status needs the same
+    answer for a profile that was applied earlier, so it reconstructs the
+    generated service groups from their RULE-SET target names.  Generated names
+    are ``<prefix>-<service>``; matching that shape avoids warning on unrelated
+    subscription groups that merely happen to contain a hyphen.  When rules are
+    absent (for example a hand-copied group block), fall back to the built-in
+    AI/DEV naming convention.
+    """
+    groups = [
+        group
+        for group in (data.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    ]
+    by_name = {str(group["name"]): group for group in groups}
+    service_groups: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rule in data.get("rules") or []:
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) != 3 or parts[0].upper() != "RULE-SET":
+            continue
+        service, target = parts[1], parts[2]
+        if (
+            target in seen
+            or target == service
+            or not target.endswith(f"-{service}")
+        ):
+            continue
+        group = by_name.get(target)
+        if group is None:
+            continue
+        seen.add(target)
+        service_groups.append(group)
+    if not service_groups:
+        for name, group in by_name.items():
+            if name.startswith(("AI-", "DEV-")):
+                service_groups.append(group)
+    return _auto_switch_exit_targets(service_groups, by_name)
 
 
 def merge_profile(
@@ -372,13 +427,7 @@ def merge_profile(
 
     provider_replaced = len(collisions)
     dangerous_targets = _auto_switch_exit_targets(service_groups, existing_groups)
-    warnings = [
-        f"{item['group']} routes through {item['target']}, a {item['type']} "
-        "proxy-group: auto-switching can change the exit IP mid-session, "
-        "breaking AI/Dev streaming responses and tripping service risk control; "
-        "map the service to a select group or pin a node instead"
-        for item in dangerous_targets
-    ]
+    warnings = [auto_switch_exit_warning(item) for item in dangerous_targets]
     report = {
         "target": target,
         "target_source": target_source,

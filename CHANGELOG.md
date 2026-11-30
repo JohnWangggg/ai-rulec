@@ -5,7 +5,8 @@
 ### Added
 
 - **控制台学习候选可一键复制采纳片段**：新增 `/api/learn/snippet`，按当前未忽略候选实时渲染与 `learn --snippet` 相同的 services.yaml 片段；UI 增加「复制采纳片段」按钮，复制成功后提示必须手动合入现有 `config/services.yaml`（整文件覆盖语义）再重建。片段区域同时展示，clipboard 不可用时也能手动复制。3 个端到端 API 测试。
-- **apply / watch reapply 实时告警自动切换出口目标**：合并 profile 时检查生成的 AI/DEV 组实际第一跳；若指向客户端侧 `url-test` / `fallback` / `load-balance` 组（包括 `--map` 指定、自动推断、以及 re-apply 时保留的旧出口），报告中新增 `dangerous_exit_targets` 并在人类输出打印 warning；watch 自动重放时同步提升到顶层 warnings。覆盖的是 artifact 级 `verify` 看不见的客户端目标组；只检查直接第一跳，嵌套在 selector 内的自动组仍无法静态判定。4 个回归测试。
+- **apply / watch reapply 实时告警自动切换出口目标**：合并 profile 时检查生成的 AI/DEV 组直接引用的出口；若包含客户端侧 `url-test` / `fallback` / `load-balance` 组（包括 `--map` 指定、自动推断、以及 re-apply 时保留的旧出口），报告中新增 `dangerous_exit_targets` 并在人类输出打印 warning；watch 自动重放时同步提升到顶层 warnings。覆盖的是 artifact 级 `verify` 看不见的客户端目标组；只检查生成组直接列出的引用，嵌套在 selector 内的自动组仍无法静态判定。4 个回归测试。
+- **status 现在检查既有 profile 的自动切换出口风险**：`inspect_profile` 从现有 `RULE-SET,<service>,<prefix>-<service>` 反推生成 service 组（支持自定义 pack 前缀；规则缺失时回退内置 AI/DEV 命名），复用 merge 的出口类型检测；`status` / UI 读取同一 `profile_info.dangerous_exit_targets`，无需重新 apply 也能发现此前保留下来的 url-test/fallback/load-balance 引用。warning 文案与 apply/watch 完全复用，避免三处漂移。3 个回归测试。
 - **Tencent CodeBuddy 纳入内置服务与 agent 目录**：新增 `codebuddy` 服务（中国版 `copilot.tencent.com` / `copilot-invite.tencent.com`、国际版 `codebuddy.ai`、文档站 `codebuddy.cn`、企业专享示例后缀 `copilot.qq.com` 与官方静态资源 host；共享的微信登录域名明确不纳入）与 `codebuddy` agent 健康检查。代理行为按官方文档入库：`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` 大小写均读，也可写入 `~/.codebuddy/settings.json` 的 `env` 块；socks5 未核实；中国版通常还需 `CODEBUDDY_INTERNET_ENVIRONMENT=internal`。健康检查以国际站为 required，国内站/OpenAPI/CLI 为 optional，避免把中国版可达性误当全球出口故障。
 
 ### Fixed
