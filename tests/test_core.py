@@ -233,6 +233,57 @@ class EgressTests(unittest.TestCase):
         self.assertEqual(infer_target(only_selector), "手动选择")
         self.assertIsNone(infer_target({"proxy-groups": []}))
 
+    def test_auto_switch_target_warns_in_merge_report(self) -> None:
+        base = base_config()
+        base["proxy-groups"].append(
+            {"name": "自动选择", "type": "url-test", "proxies": ["PROXY"]}
+        )
+        merged, report = merge_profile(
+            base, meta_config(), target="自动选择", providers_dir="AI-Rules"
+        )
+        groups = {group["name"]: group for group in merged["proxy-groups"]}
+        self.assertEqual(groups["AI-openai"]["proxies"], ["自动选择", "DIRECT"])
+        self.assertEqual(
+            report["dangerous_exit_targets"],
+            [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+        )
+        self.assertTrue(
+            any("auto-switching" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
+    def test_select_target_has_no_auto_switch_warning(self) -> None:
+        _merged, report = merge_profile(
+            base_config(), meta_config(), target="PROXY", providers_dir="AI-Rules"
+        )
+        self.assertEqual(report["dangerous_exit_targets"], [])
+        self.assertEqual(report["warnings"], [])
+
+    def test_preserved_auto_switch_reference_warns_on_reapply(self) -> None:
+        base = base_config()
+        base["proxy-groups"] += [
+            {"name": "自动选择", "type": "fallback", "proxies": ["PROXY"]},
+            {"name": "AI-openai", "type": "select", "proxies": ["自动选择", "DIRECT"]},
+            {"name": "AI", "type": "select", "proxies": ["AI-openai", "DIRECT"]},
+        ]
+        base["rule-providers"] = {"openai": {"path": "./AI-Rules/openai.yaml"}}
+        base["rules"] = ["RULE-SET,openai,AI-openai", "MATCH,DIRECT"]
+        merged, report = merge_profile(
+            base,
+            meta_config(),
+            target="PROXY",
+            providers_dir="AI-Rules",
+            replace_existing=True,
+            preserve_existing_proxies=True,
+        )
+        groups = {group["name"]: group for group in merged["proxy-groups"]}
+        self.assertEqual(groups["AI-openai"]["proxies"], ["自动选择", "DIRECT"])
+        self.assertEqual(report["dangerous_exit_targets"][0]["type"], "fallback")
+        self.assertTrue(
+            any("自动选择" in warning for warning in report["warnings"]),
+            report["warnings"],
+        )
+
     def test_reapply_migrates_stale_direct_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -679,6 +730,34 @@ class WatchTests(unittest.TestCase):
             self.assertIn(
                 "AI-openai",
                 [group["name"] for group in data["proxy-groups"]],
+            )
+
+    def test_reconcile_reapply_surfaces_auto_switch_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta_dir = make_meta_dir(root)
+            home, profile, rules = make_home(root)
+            base = base_config()
+            base["proxy-groups"].append(
+                {"name": "自动选择", "type": "url-test", "proxies": ["PROXY"]}
+            )
+            write_yaml(profile, base)
+            write_yaml(home / "config.yaml", {"mixed-port": 7890})
+            result = reconcile_once(
+                str(profile),
+                meta_path=str(meta_dir / "meta.yaml"),
+                rules_dir=str(rules),
+                settle=0,
+                state_path=str(home / "watch.json"),
+            )
+            self.assertEqual(result["action"], "reapplied", result)
+            self.assertEqual(
+                result["dangerous_exit_targets"],
+                [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+            )
+            self.assertTrue(
+                any("auto-switching" in warning for warning in result["warnings"]),
+                result["warnings"],
             )
 
     def test_reconcile_reapplies_unmanaged_with_matching_state(self) -> None:

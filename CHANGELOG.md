@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **控制台学习候选可一键复制采纳片段**：新增 `/api/learn/snippet`，按当前未忽略候选实时渲染与 `learn --snippet` 相同的 services.yaml 片段；UI 增加「复制采纳片段」按钮，复制成功后提示必须手动合入现有 `config/services.yaml`（整文件覆盖语义）再重建。片段区域同时展示，clipboard 不可用时也能手动复制。3 个端到端 API 测试。
+- **apply / watch reapply 实时告警自动切换出口目标**：合并 profile 时检查生成的 AI/DEV 组实际第一跳；若指向客户端侧 `url-test` / `fallback` / `load-balance` 组（包括 `--map` 指定、自动推断、以及 re-apply 时保留的旧出口），报告中新增 `dangerous_exit_targets` 并在人类输出打印 warning；watch 自动重放时同步提升到顶层 warnings。覆盖的是 artifact 级 `verify` 看不见的客户端目标组；只检查直接第一跳，嵌套在 selector 内的自动组仍无法静态判定。4 个回归测试。
+
 ## [0.23.3] - 2026-11-30
 
 apply / watch reapply 后自动重载 mihomo 核心，新规则立即生效。

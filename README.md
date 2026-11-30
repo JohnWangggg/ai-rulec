@@ -7,7 +7,7 @@
 [![CI](https://github.com/JohnWangggg/ai-rulec/actions/workflows/ci.yml/badge.svg)](https://github.com/JohnWangggg/ai-rulec/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/JohnWangggg/ai-rulec)](https://github.com/JohnWangggg/ai-rulec/releases)
 [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![python](https://img.shields.io/badge/python-3.11+-blue)](https://www.python.org)
+[![python](https://img.shields.io/badge/python-3.10+-blue)](https://www.python.org)
 [![platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey)](docs/PLATFORMS.md)
 
 <img src="docs/assets/console.png" width="480" alt="ai-rulec 本地控制台">
@@ -96,7 +96,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `status` / `doctor` / `rollback` | 只读状态 / 修复缓存 / 一键恢复 | `--health`、`--fix`、`--list` |
 | `verify` | 产物自洽校验 + 危险出口组检测 | `--out` |
 | `health` | agent 连通性；`--consistency` 一致性审计 | `--compare`、`--proxy auto` |
-| `learn` | 查看连接采样学到的漏网域名候选 | `--json` |
+| `learn` | 查看连接采样学到的漏网域名候选 | `--json`、`--snippet` |
 | `devprobe` | dev pack 服务端点探测（GitHub/npm/PyPI/Docker/HF…） | `--pack dev` |
 | `singbox` / `singbox-watch` / `surge` | 对应客户端的配置补丁与看护 | `--dry-run` |
 | `service` | 后台看护服务（launchd / systemd user / 计划任务） | `install` / `status` / `uninstall` |
@@ -123,6 +123,8 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 教程都在教「看连接日志手动补域名」。watch 每轮从 mihomo `/connections` 采样，把走了 DIRECT/MATCH 但命中服务品牌关键词的域名累计进 `out/learned-domains.json`——只建议、不改规则，是否采纳由你决定。外控未配置时安静降级。
 
+确认候选后，`ai-rulec learn --snippet` 会生成可粘贴的 services.yaml 片段；本地控制台的「复制采纳片段」按钮生成同一片段。`config/services.yaml` 是整文件覆盖语义，片段必须手动合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。
+
 ## 各客户端写入方式
 
 | 客户端 | 子命令 | 方式 |
@@ -148,7 +150,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 - 客户端配置目录是候选猜测，以 `discover` 输出为准，必要时 `--root` 指定
 - 探针只做 DNS/TLS/HTTP 可达性，不做账号/区域级验证；`mihomo -t` 只验证配置可加载，不验证路由语义
 - 后台服务只管规则和缓存的生命周期，不会替你点 FlClash 的启动按钮
-- 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`
+- 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若 AI/DEV 组最终第一跳指向自动切换组，`apply` 会告警但不替你改写订阅组
 
 ## 开发与测试
 
@@ -156,7 +158,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 ```bash
 python3 scripts/check_secrets.py --history   # 敏感信息扫描（CI 同款）
-python3 -m unittest discover -s tests        # 全部单元测试（280+）
+python3 -m unittest discover -s tests        # 全部单元测试（310+）
 ./scripts/check.sh                           # compileall + unittest 封装
 ```
 

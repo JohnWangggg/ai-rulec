@@ -576,6 +576,11 @@ def _reconcile_once(
                 dry_run=False,
             )
             result["apply"] = applied
+            if applied.get("dangerous_exit_targets"):
+                result["dangerous_exit_targets"] = applied["dangerous_exit_targets"]
+            for warning in applied.get("warnings") or []:
+                if warning not in result["warnings"]:
+                    result["warnings"].append(warning)
             result["action"] = "reapplied"
             result["ok"] = not (
                 (applied.get("mihomo") or {}).get("ok") is False

@@ -111,6 +111,45 @@ class UiLearnApiTests(unittest.TestCase):
         domains = [item["domain"] for item in data["candidates"]]
         self.assertEqual(domains, ["api-gemini-x.example.net", "cdn-claude-x.example.com"])
 
+    def _snippet_catalog(self):
+        return {
+            "claude": {"aliases": ["claude"], "known_domains": ["claude.ai"]},
+            "gemini": {"aliases": ["gemini"], "known_domains": ["gemini.google.com"]},
+        }
+
+    def test_snippet_endpoint_empty_without_suggestions_file(self):
+        status, data = self._get("/api/learn/snippet")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["missing"])
+        self.assertEqual(data["snippet"], "")
+        self.assertEqual(data["entries"], 0)
+
+    def test_snippet_endpoint_renders_visible_candidates(self):
+        self._write_report()
+        with mock.patch.object(
+            ui.learn, "load_service_catalog", return_value=self._snippet_catalog()
+        ):
+            status, data = self._get("/api/learn/snippet")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["entries"], 2)
+        self.assertIn("services:", data["snippet"])
+        self.assertIn("  claude:", data["snippet"])
+        self.assertIn("      - cdn-claude-x.example.com", data["snippet"])
+        self.assertIn("  gemini:", data["snippet"])
+        self.assertIn("      - api-gemini-x.example.net", data["snippet"])
+
+    def test_snippet_endpoint_excludes_dismissed_candidates(self):
+        self._write_report()
+        self._post("/api/learn/dismiss", {"domain": "api-gemini-x.example.net"})
+        with mock.patch.object(
+            ui.learn, "load_service_catalog", return_value=self._snippet_catalog()
+        ):
+            _status, data = self._get("/api/learn/snippet")
+        self.assertEqual(data["entries"], 1)
+        self.assertIn("cdn-claude-x.example.com", data["snippet"])
+        self.assertNotIn("api-gemini-x.example.net", data["snippet"])
+
     def test_dismiss_persists_and_hides_candidate(self):
         self._write_report()
         status, result = self._post("/api/learn/dismiss", {"domain": "api-gemini-x.example.net"})

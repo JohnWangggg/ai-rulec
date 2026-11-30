@@ -8,7 +8,7 @@
 - [x] 定位：AI 服务规则的编译器与生命周期层（见 [PROJECT.md](PROJECT.md)）
 - [x] 边界写清：不是节点商、不是 key 池、不是 MITM 产品、不是规则库
 
-当前版本：**0.23.3**（`ai_rulec/__init__.py` 的 `__version__`，`pyproject.toml` 动态读取）。已经发布过的 tag 是 `v0.16.0`、`v0.16.1`、`v0.17.1`、`v0.17.2`、`v0.18.0`、`v0.18.1`、`v0.19.0`、`v0.20.0`、`v0.21.0`、`v0.22.0`、`v0.22.1`（以及更早的首次公开发布）；`ui` / `service` / 跨平台安装器都已进入 CHANGELOG 并随 `v0.17.1` 发布。发布前先把本文的版本号、wheel 名和测试数与实际对齐。
+当前版本：**0.23.3**（`ai_rulec/__init__.py` 的 `__version__`，`pyproject.toml` 动态读取）。最新已发布 tag 是 `v0.23.3`，完整历史以 `git tag --sort=-creatordate` 为准；`ui` / `service` / 跨平台安装器都已进入 CHANGELOG 并随 `v0.17.1` 发布。发布前先把本文的版本号、wheel 名和测试数与实际对齐。
 
 ## 2. 文档
 

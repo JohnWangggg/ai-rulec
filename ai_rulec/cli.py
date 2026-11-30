@@ -392,11 +392,18 @@ def _apply(args: argparse.Namespace) -> int:
     if report.get("rules_copied") is not None:
         print(f"rules copied: {report['rules_copied']}")
     mihomo = report.get("mihomo")
+    mihomo_warning = None
     if mihomo:
+        mihomo_warning = mihomo.get("warning")
         if mihomo.get("ok") is None:
-            print(f"mihomo: skipped ({mihomo.get('warning')})")
+            print(f"mihomo: skipped ({mihomo_warning})")
         else:
             print(f"mihomo: {'ok' if mihomo['ok'] else 'failed'}")
+    printed_warnings = {str(mihomo_warning)} if mihomo_warning else set()
+    for warning in report.get("warnings") or []:
+        if str(warning) not in printed_warnings:
+            print(f"warning: {warning}")
+            printed_warnings.add(str(warning))
     reload = report.get("core_reload")
     if reload:
         if reload.get("reloaded"):

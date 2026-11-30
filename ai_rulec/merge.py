@@ -6,6 +6,7 @@ from typing import Any
 
 
 BUILTIN_TARGETS = {"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"}
+AUTO_SWITCH_GROUP_TYPES = {"url-test", "fallback", "load-balance"}
 AUTO_HINTS = ["自动选择", "Auto", "auto", "url-test", "自动", "自动切换"]
 SELECT_HINTS = [
     "手动选择",
@@ -30,8 +31,7 @@ def infer_target(data: dict[str, Any]) -> str | None:
     auto = {
         str(group["name"])
         for group in groups
-        if str(group.get("type", "")).lower()
-        in {"url-test", "fallback", "load-balance"}
+        if str(group.get("type", "")).lower() in AUTO_SWITCH_GROUP_TYPES
     }
     for hint in AUTO_HINTS:
         if hint in names and hint in auto:
@@ -100,6 +100,40 @@ def _meta_prefixes(meta: dict[str, Any]) -> set[str]:
             if prefix:
                 prefixes.add(prefix)
     return prefixes
+
+
+def _auto_switch_exit_targets(
+    service_groups: list[dict[str, Any]],
+    base_groups: dict[str, dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Direct references from generated groups to client-side auto-switching groups.
+
+    The generated AI/DEV groups themselves are always ``select``.  The remaining
+    risk is their first hop: ``apply --map openai=自动选择`` (or a preserved
+    re-apply) can point them at a subscription group that re-picks a node and
+    changes the exit IP mid-session.  That target belongs to the client's base
+    profile, so artifact-level ``verify`` cannot see it; the merge can.
+    """
+    findings: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for group in service_groups:
+        group_name = str(group.get("name") or "")
+        for proxy in group.get("proxies") or []:
+            target = str(proxy)
+            target_group = base_groups.get(target)
+            if not isinstance(target_group, dict):
+                continue
+            target_type = str(target_group.get("type", "")).lower()
+            if target_type not in AUTO_SWITCH_GROUP_TYPES:
+                continue
+            key = (group_name, target)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                {"group": group_name, "target": target, "type": target_type}
+            )
+    return findings
 
 
 def merge_profile(
@@ -337,6 +371,14 @@ def merge_profile(
     merged["rules"] = rules
 
     provider_replaced = len(collisions)
+    dangerous_targets = _auto_switch_exit_targets(service_groups, existing_groups)
+    warnings = [
+        f"{item['group']} routes through {item['target']}, a {item['type']} "
+        "proxy-group: auto-switching can change the exit IP mid-session, "
+        "breaking AI/Dev streaming responses and tripping service risk control; "
+        "map the service to a select group or pin a node instead"
+        for item in dangerous_targets
+    ]
     report = {
         "target": target,
         "target_source": target_source,
@@ -356,5 +398,7 @@ def merge_profile(
         "rules_total": len(rules),
         "rules_position": rules_position,
         "services": service_names,
+        "dangerous_exit_targets": dangerous_targets,
+        "warnings": warnings,
     }
     return merged, report

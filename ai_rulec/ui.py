@@ -205,6 +205,25 @@ def _learn_payload() -> dict[str, object]:
     }
 
 
+def _learn_snippet_payload() -> dict[str, object]:
+    """Paste-ready services.yaml fragment for the currently visible candidates."""
+    payload = _learn_payload()
+    candidates = payload.get("candidates") or []
+    fragment = learn.render_snippet({"candidates": candidates}, learn.load_service_catalog())
+    return {
+        "ok": True,
+        "missing": payload.get("missing"),
+        "available": payload.get("available"),
+        "reason": payload.get("reason"),
+        "dismissed": payload.get("dismissed"),
+        "candidates": len(candidates),
+        "entries": sum(
+            1 for line in fragment.splitlines() if line.strip().startswith("- ")
+        ),
+        "snippet": fragment,
+    }
+
+
 def _dismiss_candidate(domain: str) -> dict[str, object]:
     _learned_path, dismissed_path = _learn_paths()
     try:
@@ -311,8 +330,10 @@ padding:12px;overflow:auto;max-height:260px;font-size:12px;white-space:pre-wrap}
 <table><thead><tr><th>Agent</th><th>状态</th><th>原因</th></tr></thead><tbody id="agents"></tbody></table>
 
 <h3>学习候选 <span class="pill" id="learn-at">–</span></h3>
-<div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。确认后请手动编辑 config/services.yaml 并「重建规则」；本控制台不提供一键加规则。「忽略」后该域名不再出现在列表中。</div>
+<div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。确认后点「复制采纳片段」，手动合入 config/services.yaml 并「重建规则」；本控制台不直接改规则。「忽略」后该域名不再出现在列表中。</div>
 <table><thead><tr><th>域名</th><th>候选服务</th><th>次数</th><th>首见</th><th>末见</th><th></th></tr></thead><tbody id="learned"></tbody></table>
+<div style="margin-top:8px"><button id="copy-snippet" disabled>复制采纳片段</button></div>
+<pre id="snippet" style="display:none"></pre>
 
 <h3>注意</h3>
 <table><tbody id="notes"></tbody></table>
@@ -369,6 +390,8 @@ async function loadLearn() {
   const r = await api('/api/learn');
   const d = await r.json();
   const items = d.candidates || [];
+  $('copy-snippet').disabled = !items.length;
+  if (!items.length) $('snippet').style.display = 'none';
   if (d.missing) {
     $('learn-at').textContent = '尚无数据';
   } else if (d.available === false) {
@@ -408,6 +431,34 @@ async function dismiss(domain) {
     $('log').textContent = String(e);
   }
 }
+async function copySnippet() {
+  const button = $('copy-snippet');
+  button.disabled = true;
+  try {
+    const r = await api('/api/learn/snippet');
+    const out = await r.json();
+    if (!out.snippet) {
+      $('snippet').style.display = 'none';
+      $('log').textContent = out.missing
+        ? '还没有学习数据，无法生成采纳片段。'
+        : '没有可采纳的新域名；候选可能已被 known_domains 覆盖。';
+      return;
+    }
+    $('snippet').textContent = out.snippet;
+    $('snippet').style.display = '';
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(out.snippet);
+      copied = true;
+    } catch (e) {}
+    $('log').textContent = (copied ? '已复制 ' : '已生成但未自动复制；请手动复制下方 ')
+      + `${out.entries} 条 known_domains 片段。注意：config/services.yaml 是整文件覆盖，请合入现有配置后重建规则。`;
+  } catch (e) {
+    $('log').textContent = String(e);
+  } finally {
+    button.disabled = false;
+  }
+}
 async function act(action) {
   const buttons = [...document.querySelectorAll('button[data-action]')];
   buttons.forEach((b) => b.disabled = true);
@@ -429,6 +480,7 @@ async function act(action) {
 }
 document.querySelectorAll('button[data-action]').forEach((b) =>
   b.addEventListener('click', () => act(b.dataset.action)));
+$('copy-snippet').addEventListener('click', copySnippet);
 $('refresh').addEventListener('click', () => { loadState(); loadHealth(true); loadLearn(); });
 loadState(); loadHealth(); loadLearn();
 setInterval(loadState, 8000);
@@ -486,6 +538,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(_health_payload(force))
         elif path == "/api/learn":
             self._json(_learn_payload())
+        elif path == "/api/learn/snippet":
+            self._json(_learn_snippet_payload())
         else:
             self._json({"ok": False, "error": "not found"}, HTTPStatus.NOT_FOUND)
 
