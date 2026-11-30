@@ -11,6 +11,7 @@ __pycache__/
 *.bak.*
 .ai-rulec-watch.json
 .ai-rulec-watch.lock
+runtime-history.jsonl
 
 # Local-only audit notes; never published.
 docs/AUDIT.md

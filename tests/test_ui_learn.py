@@ -189,6 +189,47 @@ class UiLearnApiTests(unittest.TestCase):
         self.assertIn("unavailable", data["reason"])
         self.assertEqual(data["candidates"], [])
 
+    def test_runtime_endpoint_missing_history_is_empty_state(self):
+        status, data = self._get("/api/runtime")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["missing"])
+        self.assertEqual(data["events"], [])
+
+    def test_runtime_endpoint_summarizes_newest_first_without_probe_urls(self):
+        secretish_url = "https://nas.internal.example/health"
+        events = [
+            {
+                "type": "verified-apply",
+                "checked_at": "2026-02-01T09:00:00+08:00",
+                "status": "ok",
+                "regressions": [],
+                "improvements": [],
+                "before": {"checks": [{"url": secretish_url}]},
+            },
+            {
+                "type": "verified-apply",
+                "checked_at": "2026-02-01T10:00:00+08:00",
+                "status": "fail",
+                "regressions": [{"id": "intranet"}],
+                "improvements": [{"id": "generate204"}],
+                "auto_rollback": {"ok": True},
+                "after": {"checks": [{"url": secretish_url}]},
+            },
+        ]
+        (self.out / ui.HISTORY_FILE).write_text(
+            "".join(json.dumps(event) + "\n" for event in events),
+            encoding="utf-8",
+        )
+        status, data = self._get("/api/runtime")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["missing"])
+        self.assertEqual(data["events"][0]["status"], "fail")
+        self.assertEqual(data["events"][0]["regressions"], 1)
+        self.assertEqual(data["events"][0]["regression_ids"], ["intranet"])
+        self.assertEqual(data["events"][0]["auto_rollback"], "restored")
+        self.assertNotIn(secretish_url, json.dumps(data))
+
 
 class DismissHelperTests(unittest.TestCase):
     def test_roundtrip_and_normalization(self):

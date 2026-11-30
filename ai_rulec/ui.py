@@ -27,12 +27,13 @@ import yaml
 
 from . import learn, paths
 from .profile import discover_profiles, pick_profile
+from .runtime_check import HISTORY_FILE
 from .status import profile_status
 
 HEALTH_TTL = 60.0
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 ACTIONS = {
-    "apply": ["apply", "--latest", "--json"],
+    "apply": ["apply", "--latest", "--verify-runtime", "--json"],
     "doctor": ["doctor", "--latest", "--fix", "--json"],
     "rollback": ["rollback", "--latest", "--json"],
     "rebuild": [
@@ -155,6 +156,47 @@ def _health_payload(force: bool = False) -> dict[str, object]:
     if "error" in data and data["ok"] is None:
         data["ok"] = False
     return data
+
+
+def _runtime_payload(limit: int = 8) -> dict[str, object]:
+    """Summarize verified-apply history without exposing probe URLs to the page."""
+    path = paths.resolve_out() / HISTORY_FILE
+    if not path.is_file():
+        return {"ok": True, "missing": True, "path": str(path), "events": []}
+    events: list[dict[str, object]] = []
+    try:
+        # History is append-only and unbounded; the panel only needs a bounded tail.
+        with path.open("rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 1024 * 1024), os.SEEK_SET)
+            lines = fh.read().decode("utf-8", "replace").splitlines()[-limit:]
+    except OSError as exc:
+        return {"ok": False, "missing": False, "path": str(path), "error": str(exc), "events": []}
+    for line in reversed(lines):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        regressions = event.get("regressions") or []
+        improvements = event.get("improvements") or []
+        rollback = event.get("auto_rollback") or {}
+        events.append(
+            {
+                "checked_at": event.get("checked_at"),
+                "status": event.get("status"),
+                "regressions": len(regressions),
+                "regression_ids": [str(item.get("id")) for item in regressions if item.get("id")],
+                "improvements": len(improvements),
+                "changed": len(event.get("changed") or []),
+                "limitations": [str(item) for item in event.get("limitations") or []],
+                "auto_rollback": (
+                    "restored" if rollback.get("ok") else "failed" if rollback else None
+                ),
+                "proxy": event.get("proxy"),
+            }
+        )
+    return {"ok": True, "missing": False, "path": str(path), "events": events}
 
 
 def _learn_paths() -> tuple[Path, Path]:
@@ -329,6 +371,10 @@ padding:12px;overflow:auto;max-height:260px;font-size:12px;white-space:pre-wrap}
 <h3>Agent 连通性 <span class="pill" id="health-at">–</span></h3>
 <table><thead><tr><th>Agent</th><th>状态</th><th>原因</th></tr></thead><tbody id="agents"></tbody></table>
 
+<h3>运行时验证 <span class="pill" id="runtime-at">–</span></h3>
+<div class="sub" style="margin:2px 0 6px">「重新应用」会先采样一组有界联网冒烟检查，再对比应用前后的变化；历史保存在本机 runtime-history.jsonl。</div>
+<table><thead><tr><th>时间</th><th>结果</th><th>退化</th><th>改善</th><th>变化</th><th>回滚</th></tr></thead><tbody id="runtime"></tbody></table>
+
 <h3>学习候选 <span class="pill" id="learn-at">–</span></h3>
 <div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。确认后点「复制采纳片段」，手动合入 config/services.yaml 并「重建规则」；本控制台不直接改规则。「忽略」后该域名不再出现在列表中。</div>
 <table><thead><tr><th>域名</th><th>候选服务</th><th>证据</th><th>次数</th><th>首见</th><th>末见</th><th></th></tr></thead><tbody id="learned"></tbody></table>
@@ -353,7 +399,7 @@ function pill(ok) {
   el.style.color = ok ? 'var(--ok)' : 'var(--warn)';
 }
 function dot(status) {
-  const cls = status === 'ok' ? 'ok' : status === 'degraded' ? 'warn' : 'bad';
+  const cls = status === 'ok' ? 'ok' : (status === 'degraded' || status === 'warning') ? 'warn' : 'bad';
   return `<span class="dot ${cls}"></span>${esc(status)}`;
 }
 async function loadState() {
@@ -386,6 +432,26 @@ async function loadHealth(force=false) {
     || '<tr><td colspan="3" style="color:var(--muted)">无可检查的 agent</td></tr>';
 }
 const shortTime = (s) => s ? String(s).replace('T', ' ').slice(0, 16) : '–';
+async function loadRuntime() {
+  const r = await api('/api/runtime');
+  const d = await r.json();
+  const items = d.events || [];
+  if (d.missing) {
+    $('runtime-at').textContent = '尚无数据';
+    $('runtime').innerHTML = '<tr><td colspan="6" style="color:var(--muted)">还没有运行时验证记录；点击「重新应用」后自动生成。</td></tr>';
+    return;
+  }
+  const latest = items[0] || {};
+  $('runtime-at').textContent = items.length ? `${latest.status || '–'} / ${items.length} 次` : '暂无记录';
+  $('runtime').innerHTML = items.map((e) => {
+    const ids = (e.regression_ids || []).join(', ');
+    const reg = e.regressions ? `${e.regressions}${ids ? ' · ' + ids : ''}` : '0';
+    const limitation = (e.limitations || [])[0] || '';
+    return `<tr><td class="sub">${esc(shortTime(e.checked_at))}</td><td title="${esc(limitation)}">${dot(e.status)}</td>` +
+      `<td class="sub">${esc(reg)}</td><td>${esc(e.improvements || 0)}</td>` +
+      `<td>${esc(e.changed || 0)}</td><td class="sub">${esc(e.auto_rollback || '–')}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" style="color:var(--muted)">暂无记录。</td></tr>';
+}
 const evidenceText = (c) => {
   const kinds = c.evidence || [];
   const parts = [];
@@ -481,7 +547,7 @@ async function act(action) {
     });
     const out = await r.json();
     $('log').textContent = (out.output || out.error || '') + (out.stderr ? String.fromCharCode(10) + out.stderr : '');
-    await loadState(); await loadHealth(true);
+    await loadState(); await loadHealth(true); await loadRuntime();
   } catch (e) {
     $('log').textContent = String(e);
   } finally {
@@ -491,10 +557,11 @@ async function act(action) {
 document.querySelectorAll('button[data-action]').forEach((b) =>
   b.addEventListener('click', () => act(b.dataset.action)));
 $('copy-snippet').addEventListener('click', copySnippet);
-$('refresh').addEventListener('click', () => { loadState(); loadHealth(true); loadLearn(); });
-loadState(); loadHealth(); loadLearn();
+$('refresh').addEventListener('click', () => { loadState(); loadHealth(true); loadLearn(); loadRuntime(); });
+loadState(); loadHealth(); loadLearn(); loadRuntime();
 setInterval(loadState, 8000);
 setInterval(loadLearn, 15000);
+setInterval(loadRuntime, 15000);
 </script>
 </html>
 """
@@ -546,6 +613,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/health":
             force = (parse_qs(urlparse(self.path).query).get("force") or ["0"])[0] == "1"
             self._json(_health_payload(force))
+        elif path == "/api/runtime":
+            self._json(_runtime_payload())
         elif path == "/api/learn":
             self._json(_learn_payload())
         elif path == "/api/learn/snippet":

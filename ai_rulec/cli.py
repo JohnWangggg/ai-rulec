@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from .health import (
     port_open,
     proxy_skip,
     resolve_proxy_url,
+    proxy_url_from_config,
 )
 from .learn import LEARNED_FILE, read_suggestions
 from .merge import merge_profile, parse_target_map
@@ -34,6 +36,16 @@ from .profile import (
     list_backups,
     pick_profile,
     restore_profile,
+)
+from .runtime_check import (
+    append_history,
+    capture_sample,
+    compare_samples,
+    history_path_for_meta,
+    resolve_checks,
+    redact_url,
+    rollback_command,
+    runtime_now,
 )
 from .sources import load_rules
 from .surge import discover_surge_profiles
@@ -337,6 +349,139 @@ def _discover(args: argparse.Namespace) -> int:
     return 0
 
 
+def _runtime_proxy_for_profile(profile_path: str, value: str | None) -> str | None:
+    """Resolve verified-apply's probe route without guessing another profile."""
+    if value == "direct":
+        return None
+    if value and value != "auto":
+        return value
+    data = _load_yaml(profile_path)
+    return proxy_url_from_config(data)
+
+
+def _runtime_exit_code(report: dict[str, Any]) -> int:
+    verification = report.get("runtime_verification") or {}
+    return 1 if verification.get("status") == "fail" else 0
+
+
+def _run_runtime_verification(
+    args: argparse.Namespace,
+    report: dict[str, Any],
+    *,
+    meta_path: Path,
+    before: dict[str, Any],
+    proxy_url: str | None,
+    checks: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if args.runtime_wait > 0:
+        time.sleep(args.runtime_wait)
+    after = capture_sample(
+        proxy_url=proxy_url,
+        checks=checks,
+        timeout=args.runtime_timeout,
+    )
+    comparison = compare_samples(before, after)
+    verification: dict[str, Any] = {
+        **comparison,
+        "proxy": redact_url(proxy_url) if proxy_url else "direct",
+        "before": before,
+        "after": after,
+        "rollback_command": rollback_command(report),
+    }
+    limitations: list[str] = []
+    if args.no_reload:
+        limitations.append("core reload disabled; after sample may not exercise the new rules")
+    else:
+        core_reload = report.get("core_reload") or {}
+        if not core_reload.get("reloaded"):
+            reason = core_reload.get("reason") or "core reload result unavailable"
+            limitations.append(f"core was not reloaded ({reason}); after sample may not exercise the new rules")
+    if limitations:
+        verification["limitations"] = limitations
+        if verification.get("status") == "ok":
+            verification["status"] = "warning"
+            verification["ok"] = True
+
+    if args.auto_rollback and verification.get("regressions"):
+        backup = report.get("backup") or {}
+        if not backup.get("profile"):
+            verification["auto_rollback"] = {
+                "ok": False,
+                "error": "no profile backup was created; cannot auto-rollback",
+            }
+        else:
+            try:
+                restore_report = restore_profile(
+                    report["profile"],
+                    backup_path=backup.get("profile"),
+                    rules_backup=backup.get("rules"),
+                    restore_rules=bool(backup.get("rules")),
+                    verify_mihomo=args.mihomo,
+                )
+                rollback_result: dict[str, Any] = {
+                    "ok": True,
+                    "restored_from": restore_report.get("restored_from"),
+                    "rules_restored_from": restore_report.get("rules_restored_from"),
+                }
+                if not args.no_reload:
+                    from .profile import reload_core_for_profile
+
+                    rollback_result["core_reload"] = reload_core_for_profile(report["output"])
+                verification["auto_rollback"] = rollback_result
+                if args.runtime_wait > 0:
+                    time.sleep(args.runtime_wait)
+                verification["after_rollback"] = capture_sample(
+                    proxy_url=proxy_url,
+                    checks=checks,
+                    timeout=args.runtime_timeout,
+                )
+                rollback_result["after_rollback_summary"] = verification["after_rollback"].get(
+                    "summary"
+                )
+            except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                verification["auto_rollback"] = {
+                    "ok": False,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+
+    history = history_path_for_meta(meta_path)
+    verification["history"] = str(history)
+    record = {
+        "type": "verified-apply",
+        "checked_at": runtime_now(),
+        "profile": report.get("profile"),
+        "output": report.get("output"),
+        "proxy": verification["proxy"],
+        "status": verification["status"],
+        "apply": {
+            "groups_added": report.get("groups_added"),
+            "groups_replaced": report.get("groups_replaced"),
+            "rules_added": report.get("rules_added"),
+            "rules_removed": report.get("rules_removed"),
+            "providers_added": report.get("providers_added"),
+            "providers_replaced": report.get("providers_replaced"),
+        },
+        "backup": report.get("backup") or {},
+        "rollback_command": verification.get("rollback_command"),
+        "regressions": verification.get("regressions") or [],
+        "improvements": verification.get("improvements") or [],
+        "changed": verification.get("changed") or [],
+        "before": before,
+        "after": after,
+    }
+    if verification.get("limitations"):
+        record["limitations"] = verification["limitations"]
+    if verification.get("auto_rollback"):
+        record["auto_rollback"] = verification["auto_rollback"]
+    if verification.get("after_rollback"):
+        record["after_rollback"] = verification["after_rollback"]
+    try:
+        append_history(history, record)
+    except OSError as exc:
+        verification["history_error"] = f"{type(exc).__name__}: {exc}"
+    return verification
+
+
 def _apply(args: argparse.Namespace) -> int:
     profile = args.profile
     if args.latest and not profile:
@@ -350,6 +495,38 @@ def _apply(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"apply: {meta_path} not found; run 'ai-rulec build' (or pass --meta)"
         )
+
+    verify_runtime = bool(args.verify_runtime or args.auto_rollback)
+    runtime_before = None
+    runtime_proxy = None
+    runtime_checks = None
+    runtime_skip_reason = None
+    if verify_runtime:
+        if args.runtime_timeout <= 0:
+            raise SystemExit("apply: --runtime-timeout must be greater than 0")
+        if args.runtime_wait < 0:
+            raise SystemExit("apply: --runtime-wait must be >= 0")
+        if args.auto_rollback and args.no_backup:
+            raise SystemExit("apply: --auto-rollback requires backups; remove --no-backup")
+        try:
+            runtime_checks = resolve_checks(args.runtime_check)
+        except ValueError as exc:
+            raise SystemExit(f"apply: {exc}") from exc
+        if args.dry_run:
+            runtime_skip_reason = "dry-run does not change the runtime"
+        elif args.out:
+            runtime_skip_reason = "--out writes a copy rather than the live profile"
+        else:
+            try:
+                runtime_proxy = _runtime_proxy_for_profile(profile, args.runtime_proxy)
+            except (OSError, yaml.YAMLError) as exc:
+                raise SystemExit(f"apply: cannot read profile for runtime proxy: {exc}") from exc
+            runtime_before = capture_sample(
+                proxy_url=runtime_proxy,
+                checks=runtime_checks,
+                timeout=args.runtime_timeout,
+            )
+
     try:
         report = apply_profile(
             profile,
@@ -373,9 +550,27 @@ def _apply(args: argparse.Namespace) -> int:
         from .profile import reload_core_for_profile
 
         report["core_reload"] = reload_core_for_profile(report["output"])
+
+    if verify_runtime:
+        if runtime_before is None:
+            report["runtime_verification"] = {
+                "status": "skipped",
+                "ok": True,
+                "reason": runtime_skip_reason or "runtime baseline unavailable",
+            }
+        else:
+            report["runtime_verification"] = _run_runtime_verification(
+                args,
+                report,
+                meta_path=meta_path,
+                before=runtime_before,
+                proxy_url=runtime_proxy,
+                checks=runtime_checks or [],
+            )
+    exit_code = _runtime_exit_code(report)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0
+        return exit_code
     print(f"profile: {report['profile']}")
     print(f"output:  {report['output']}")
     if report.get("dry_run"):
@@ -410,7 +605,52 @@ def _apply(args: argparse.Namespace) -> int:
             print(f"core:    reloaded via {reload['controller']}")
         else:
             print(f"core:    reload skipped ({reload.get('reason')})")
-    return 0
+    runtime = report.get("runtime_verification")
+    if runtime:
+        if runtime.get("status") == "skipped":
+            print(f"runtime: verification skipped ({runtime.get('reason')})")
+        else:
+            regressions = runtime.get("regressions") or []
+            improvements = runtime.get("improvements") or []
+            changed = runtime.get("changed") or []
+            before_summary = (runtime.get("before") or {}).get("summary") or {}
+            after_summary = (runtime.get("after") or {}).get("summary") or {}
+            print(
+                "runtime: "
+                f"{runtime.get('status')}  regressions={len(regressions)} "
+                f"improvements={len(improvements)}  changed={len(changed)}  "
+                f"checks={after_summary.get('ok', 0)}/{after_summary.get('total', 0)}"
+                f" (before {before_summary.get('ok', 0)}/{before_summary.get('total', 0)})"
+                f"  time={(runtime.get('after') or {}).get('latency_ms', 0)}ms"
+                f" (before {(runtime.get('before') or {}).get('latency_ms', 0)}ms)"
+            )
+            for item in regressions:
+                print(
+                    "regression: "
+                    f"{item.get('id')} {item.get('before_status') or item.get('before_error') or 'ok'}"
+                    " -> "
+                    f"{item.get('after_status') or item.get('after_error') or 'failed'}"
+                )
+            for limitation in runtime.get("limitations") or []:
+                print(f"runtime warning: {limitation}")
+            if runtime.get("history"):
+                print(f"runtime history: {runtime['history']}")
+            if runtime.get("history_error"):
+                print(f"warning: runtime history: {runtime['history_error']}")
+            rollback = runtime.get("auto_rollback")
+            if rollback:
+                if rollback.get("ok"):
+                    post = rollback.get("after_rollback_summary") or {}
+                    suffix = ""
+                    if post:
+                        suffix = f" (after-rollback checks {post.get('ok', 0)}/{post.get('total', 0)})"
+                    print(f"auto-rollback: restored {rollback.get('restored_from')}{suffix}")
+                else:
+                    print(f"auto-rollback: failed ({rollback.get('error')})")
+            elif runtime.get("status") == "fail" and runtime.get("rollback_command"):
+                print("rollback:")
+                print(f"  {runtime['rollback_command']}")
+    return exit_code
 
 
 def _built_services(outdir: str) -> list[str]:
@@ -1491,6 +1731,39 @@ def main(argv: list[str] | None = None) -> int:
         "--rules-last",
         action="store_true",
         help="insert AI rules just before MATCH instead of at the top",
+    )
+    apply.add_argument(
+        "--verify-runtime",
+        action="store_true",
+        help="compare bounded runtime smoke checks before/after apply and write runtime-history.jsonl",
+    )
+    apply.add_argument(
+        "--auto-rollback",
+        action="store_true",
+        help="with runtime verification, restore the fresh backup if any smoke check regresses",
+    )
+    apply.add_argument(
+        "--runtime-check",
+        action="append",
+        default=[],
+        help="extra smoke check as name=url; repeat or comma-separate",
+    )
+    apply.add_argument(
+        "--runtime-proxy",
+        default=None,
+        help="proxy for runtime checks: auto/direct or http://host:port (default: target profile mixed-port)",
+    )
+    apply.add_argument(
+        "--runtime-timeout",
+        type=float,
+        default=2.0,
+        help="seconds per runtime smoke probe (default: 2)",
+    )
+    apply.add_argument(
+        "--runtime-wait",
+        type=float,
+        default=1.0,
+        help="seconds to wait after core reload before the after sample (default: 1)",
     )
     apply.add_argument("--dry-run", action="store_true")
     apply.add_argument("--json", action="store_true")

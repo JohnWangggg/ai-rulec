@@ -9,6 +9,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 - `build --probe` / `probe`：对服务域名做 DNS/TLS/HTTP 探测；`--probe-proxy auto`（默认）时会经本机 mixed-port。
 - `health` / `status --health`：对 agents 配置（内置 `ai_rulec/data/agents.yaml`，可被 `config/agents.yaml` 覆盖）中的端点做请求，并可经本机代理。
 - `devprobe`：按 pack 声明请求 GitHub / npm / PyPI / Docker Hub / Hugging Face，GitHub 还会执行本机 `git ls-remote`；`--proxy auto` 时经本机代理。
+- `apply --verify-runtime` / `--auto-rollback`：对少量固定 canary 和用户显式追加的 `--runtime-check` URL 做 HTTP 冒烟请求，默认经目标 profile 的 mixed-port。
 - `verify`：调用本机 `mihomo`、`sing-box`、`surge-cli`，不主动上传配置。
 - `ui`：只绑定 `127.0.0.1`（可用 `--port` 换端口），每次启动生成随机 token 并作为 URL 参数打印到终端；token 不写盘，也不对外暴露。
 
@@ -17,7 +18,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 ## 会写哪些本地数据
 
 - `.sources/`：上游仓库副本（已 gitignore）。
-- `out*/`：catalog、coverage、规则产物、lock（已 gitignore）。学习报告 `learned-domains.json` 还会包含候选域名、命中次数/时间、示例链路和进程可执行名 basename；完整 `processPath`（可能含用户目录）不会被写入。
+- `out*/`：catalog、coverage、规则产物、lock（已 gitignore）。学习报告 `learned-domains.json` 还会包含候选域名、命中次数/时间、示例链路和进程可执行名 basename；完整 `processPath`（可能含用户目录）不会被写入。`runtime-history.jsonl` 位于 meta 所在目录（通常是 build/out），记录 verified apply 的时间、profile/backup 路径、脱敏后的 probe URL（userinfo/query/fragment 不落盘）、状态码/错误与前后对比，POSIX 平台文件权限会设为 0600；如用 `--runtime-check` 添加内网地址，该地址也会留在本机历史中。
 - FlClash/Hiddify/Surge 配置目录中的备份、`AI-Rules/`、watch state、日志。
 - **状态目录**（`AI_RULEC_STATE` 可覆盖，否则 `ai-rulec/` 位于平台状态根下）：
   - macOS：`~/.local/state/ai-rulec/`（遵循 `XDG_STATE_HOME`）

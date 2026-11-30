@@ -28,9 +28,10 @@
 - 🛡️ **看护**：后台监控配置文件，订阅更新冲掉 `AI-*` 组就自动补回；写入前用内核校验（`mihomo -t` / `sing-box check`），自动备份，可一键 `rollback`
 - 🩺 **一致性审计**（`health --consistency`）：同一服务多域名分别抓出口 IP，偏离域名直接点名——这是**漏分流规则的铁证**，也是本项目独有的检测（竞对检测工具都是浏览器视角，看不到 CLI agent 的出口）
 - 🔍 **漏网学习**（`learn`）：watch 采样 mihomo `/connections`，把走了 DIRECT/MATCH 的疑似 AI 域名攒成候选清单——把「看连接日志手动补域名」这件苦差自动化
+- ✅ **可验证 apply**：`--verify-runtime` 在改动前后跑同一组有界联网冒烟检查，输出 regressions/improvements、写入本地历史，必要时可 `--auto-rollback`
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
-- 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态、一键 apply / 修复 / 回滚
+- 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态与运行时验证历史、一键 verified apply / 修复 / 回滚
 
 > **它不是什么**：不是规则仓库（仓库不含第三方规则文件），不提供代理节点或订阅，不托管 API Key。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
 
@@ -44,6 +45,7 @@
 | 出口一致性审计 | ✗ | 仅浏览器视角 | ✓ **CLI agent 视角**，按服务逐域比对 |
 | 漏网域名学习 | ✗ | ✗ | ✓ 连接采样自动积累候选 |
 | 生命周期管理 | ✗ | ✗ | apply / rollback / doctor / 后台服务全链路 |
+| 改动前后回归证明 | ✗ | ✗ | ✓ verified apply 冒烟对比 + 本地历史 + 可选自动回滚 |
 
 ## 快速开始
 
@@ -59,7 +61,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1   # Wi
 python3 -m pip install ai-rulec
 ./scripts/fetch_sources.sh                              # 拉取规则源（约 20MB）
 ai-rulec build --asn-mode drop --probe --probe-proxy auto --formats all
-ai-rulec apply --latest --dry-run && ai-rulec apply --latest
+ai-rulec apply --latest --dry-run && ai-rulec apply --latest --verify-runtime
 ai-rulec watch --latest --interval 5 --health           # 常驻看护
 ```
 
@@ -91,7 +93,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | 命令 | 作用 | 关键开关 |
 |---|---|---|
 | `build` | 生成 catalog、coverage、每服务 provider、各格式产物 | `--pack ai\|dev\|all`、`--formats`、`--probe`、`--asn-mode` |
-| `apply` | 合并进真实 profile：备份、内核验证、原子写 | `--dry-run`、`--map openai=手动选择`、`--rules-last` |
+| `apply` | 合并进真实 profile：备份、内核验证、原子写 | `--dry-run`、`--verify-runtime`、`--auto-rollback`、`--map openai=手动选择` |
 | `watch` | 轮询重放丢失的 AI 组、修 provider 缓存、周期健康检查 | `--once`、`--health`、`--interval` |
 | `status` / `doctor` / `rollback` | 只读状态 / 修复缓存 / 一键恢复 | `--health`、`--fix`、`--list` |
 | `verify` | 产物自洽校验 + 危险出口组检测 | `--out` |
@@ -118,6 +120,19 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 - **timezone**：系统时区 vs 出口时区错位 = warning（永不为 fail）
 
 原理与域名取舍（为什么 auth0 后缀安全、为什么不收 statsig/datadog）见 [docs/SIGNAL-CONSISTENCY.md](docs/SIGNAL-CONSISTENCY.md)。
+
+### 可验证 apply（`--verify-runtime`）
+
+普通 apply 证明的是「配置能写、内核能接受」；verified apply 进一步回答「这次改动有没有把网络弄坏」。它会在写入前和 reload 后跑同一小组有界冒烟检查，然后只比较变化：
+
+- 默认 canary：`generate204`、普通海外网页、Claude 的 Cloudflare trace、国内网页；`--runtime-check name=url` 可重复或逗号追加自己的关键 surface（如公司内网、NAS、支付后台）
+- 结果分三类：`regressions`（好 → 坏）、`improvements`（坏 → 好）、`changed`（仍成功但状态码变化）；出现 regression 时 `apply` 退出码为 1，即使 `--auto-rollback` 已成功恢复，也便于自动化识别这次方案不可接受
+- 默认只 warning 不阻断的情况包括代理端口本来就不可达、after 全部失败但没有明确前后退化、或核心未能 reload / `--no-reload` 导致 after 样本可能没有真正跑到新规则；这类结果说明证据不足，不应假装证明安全
+- 默认走目标 profile 的 mixed-port；`--runtime-proxy direct` 或 `http://host:port` 可显式换路。`--runtime-timeout` / `--runtime-wait` 控制单次探测和 reload 后等待
+- 历史写入 meta 所在目录的 `runtime-history.jsonl`（通常是 build/out；POSIX 平台 0600），本地控制台显示最近状态趋势；自定义 URL 的 userinfo/query/fragment 会在落盘前脱敏，但 host/path 仍会进入该本地文件，不要把真正敏感的内网地址交给共享机器
+- regression 出现时会打印精确 rollback 命令；加 `--auto-rollback` 则优先使用本次刚创建的备份恢复，并再做一次 after-rollback 采样。它只处理 ai-rulec 写入的 profile/rules 备份，不承诺恢复客户端外部状态
+
+这不是账号安全证明，也不是全量网络审计；它是小而快的回归证据层，专门避免「AI/脚本改完配置，当时能开 Claude，回头发现普通网络被搞坏」。
 
 ### 漏网域名学习（`learn`）
 
@@ -150,7 +165,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 - **Linux / Windows 未在真机验证**：容器与 PowerShell 层面验证充分，但没有真实桌面客户端的端到端结果；先 `--dry-run` 再小步写入
 - 客户端配置目录是候选猜测，以 `discover` 输出为准，必要时 `--root` 指定
-- 探针只做 DNS/TLS/HTTP 可达性，不做账号/区域级验证；`mihomo -t` 只验证配置可加载，不验证路由语义
+- 探针只做 DNS/TLS/HTTP 可达性，不做账号/区域级验证；`mihomo -t` 只验证配置可加载，不验证路由语义。verified apply 的 canary 也是连通性证据，不证明账号、支付或地区风控安全
 - 后台服务只管规则和缓存的生命周期，不会替你点 FlClash 的启动按钮
 - 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若 AI/DEV 组直接引用自动切换组，`apply` / `status` 会告警但不替你改写订阅组；嵌套在 selector 里的自动组无法静态判定
 - `PROCESS-NAME` 是**进程级**而不是目的地级规则：规则被评估到且命中后，不按目的域名再收窄。mihomo 产物已用 domain-first 两阶段让精确域名优先，因此它是域名未覆盖后的进程级兜底；sing-box / Surge / Tower / FlClash 仍按合并规则集顺序评估，跨服务共享进程名不代表精确归因。dev pack 为保持工具链出口一致有意使用它，自定义服务时应优先写精确 CLI 可执行名，谨慎加入共享运行时
@@ -161,7 +176,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 ```bash
 python3 scripts/check_secrets.py --history   # 敏感信息扫描（CI 同款）
-python3 -m unittest discover -s tests        # 全部单元测试（310+）
+python3 -m unittest discover -s tests        # 全部单元测试（350）
 ./scripts/check.sh                           # compileall + unittest 封装
 ```
 
