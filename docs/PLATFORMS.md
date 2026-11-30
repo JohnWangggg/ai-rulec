@@ -4,6 +4,22 @@ ai-rulec 的跨平台层集中在 `ai_rulec/platforms.py`：目录约定、客�
 
 **结论先写：macOS 是参考实现，已实机验证；Linux 已在 Docker 容器（Debian slim，systemd 作 PID 1）里跑通完整安装链路（详见下文「Linux 容器验证」），Windows 的代码路径和后台服务管理器已就位但尚未在真机验证。** 下表中 macOS 列是可复现的事实，标「未在真机验证」的地方表示代码存在、配置可生成，但没有在真实机器上跑过完整链路。
 
+## macOS：为 learn 打通 FlClash external-controller（2026-11 实机验证）
+
+`learn` 采样 mihomo 的 `/connections` API，但 FlClash 默认把 `external-controller` 写成空（它自己走 unix socket 控制核心）。直接改 `config.yaml` 会被 FlClash 下次生成时覆盖，持久做法是改 FlClash 的配置模型（已在本机验证）：
+
+1. 退出 FlClash（`osascript -e 'tell application "FlClash" to quit'`，或菜单退出）——必须先退，否则退出时应用会回写覆盖
+2. 备份：`cp ~/Library/Preferences/com.follow.clash.plist /tmp/com.follow.clash.plist.bak`
+3. 用 python 编辑 plist 里 `flutter.config`（内嵌 JSON）的 `patchClashConfig`：
+   - `external-controller` 设为 `127.0.0.1:9090`
+   - `secret` 设一个随机值（`secrets.token_urlsafe(24)`）——不设则本机任意进程可控制核心
+4. `killall cfprefsd` 刷新 macOS 偏好缓存，重开 FlClash
+5. 验证：生成的 `config.yaml` 应带上 controller；`curl -H "Authorization: Bearer <secret>" http://127.0.0.1:9090/version` 应返回 mihomo 版本
+
+之后的链路是自动的：watch 每轮重读运行时 config.yaml，发现 controller 即开始采样（`learned-domains.json` 权限 0600，secret 不写入任何状态/报告文件）。FlClash 大版本升级若重置设置模型会导致学习重新降级为 unavailable，到时重做一次本小节即可。
+
+注意：FlClash 重启后核心有数秒 flap（端口先听后拒属正常），`openLogs` 关闭时只能凭端口稳定判断就绪。
+
 ## 支持矩阵
 
 | 能力 | macOS | Linux | Windows |
