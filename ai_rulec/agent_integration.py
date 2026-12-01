@@ -158,10 +158,32 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
    A rollback plan never names a backup path. ai-rulec chooses the latest
    ai-rulec-created backup for the target profile.
 
+8. To close the learned-domain loop, use only the narrow adoption action:
+
+   ```json
+   {
+     "type": "adopt-learned",
+     "service": "openai",
+     "domains": ["exact.observed-host.example"]
+   }
+   ```
+
+   Every domain must be the exact lowercase host currently present in the
+   learner candidates and attributed to the same service. Never invent a
+   domain, widen to an apex, adopt a shared infrastructure apex, or edit
+   services.yaml/catalog files manually. Real execution writes the build-local
+   adoption overlay, rebuilds from the recorded build inputs, then performs
+   the same backup + verified apply + automatic rollback chain. The re-apply
+   may create or migrate missing generated groups using the profile's inferred
+   egress; validation discloses that side effect and rejects an automatic-switch
+   inference forbidden by the affected services' egress_policy. If evidence
+   fails, ai-rulec also rolls the adoption overlay back.
+
 ## Hard boundaries
 
-- Never directly edit profile, provider, subscription, backup, watch state, or
-  catalog files as a substitute for `agent-plan`.
+- Never directly edit profile, provider, subscription, backup, watch state,
+  services.yaml/catalog files, or adoption overlay files as a substitute for
+  `agent-plan`.
 - Never execute self-written shell, Python, AppleScript, or proxy-client
   commands to change routing around ai-rulec's validation boundary.
 - Never ask for, print, or transmit controller secrets, subscription URLs,

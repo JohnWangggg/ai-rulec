@@ -58,6 +58,8 @@ services:
 | `egress_policy` | 否 | 服务级出口稳定性策略；缺省为 `stability: required` |
 | `probes` | 否 | 出口可达性检查；不参与规则文本生成 |
 
+`known_domains` 仍是人工策展的权威目录。`agent-plan adopt-learned` 不会编辑这些 YAML；它把已验证采纳的精确 host 写入 build 目录的 `adopted-domains.json`，后续 `build` 在内存中把该 overlay 合并进对应现有 service 的 `known_domains`，再按同一条 catalog/emit 链编译。overlay 不能创建新 service/pack，不能放宽到 apex，也不能替代人工审查是否应该长期迁入 YAML。
+
 ### 服务级 egress policy
 
 `egress_policy` v1 刻意只建模 ai-rulec 能在本地执行/观察的一个维度：长会话中途换出口 IP 是否可接受。

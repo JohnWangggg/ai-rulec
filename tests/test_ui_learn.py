@@ -143,6 +143,31 @@ class UiLearnApiTests(unittest.TestCase):
         self.assertIn("  gemini:", data["snippet"])
         self.assertIn("      - api-gemini-x.example.net", data["snippet"])
 
+    def test_snippet_endpoint_excludes_already_adopted_candidates(self):
+        self._write_report()
+        (self.out / "adopted-domains.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "services": {
+                        "claude": {
+                            "domains": {
+                                "cdn-claude-x.example.com": {"adopted_at": "2026-02-01T10:00:00+0800"}
+                            }
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        with mock.patch.object(
+            ui.learn, "load_service_catalog", return_value=self._snippet_catalog()
+        ):
+            _status, data = self._get("/api/learn/snippet")
+        self.assertEqual(data["entries"], 1)
+        self.assertNotIn("cdn-claude-x.example.com", data["snippet"])
+        self.assertIn("api-gemini-x.example.net", data["snippet"])
+
     def test_snippet_endpoint_excludes_dismissed_candidates(self):
         self._write_report()
         self._post("/api/learn/dismiss", {"domain": "api-gemini-x.example.net"})

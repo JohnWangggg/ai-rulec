@@ -57,6 +57,65 @@ def make_layout(root: Path) -> tuple[Path, Path]:
     return profile, meta
 
 
+def preserve_openai_group(profile: Path) -> None:
+    """Make the fixture look like a prior safe ai-rulec apply for openai."""
+    data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+    groups = data.setdefault("proxy-groups", [])
+    if not any(isinstance(group, dict) and group.get("name") == "AI-openai" for group in groups):
+        groups.append({"name": "AI-openai", "type": "select", "proxies": ["手动选择", "DIRECT"]})
+    rules = data.setdefault("rules", [])
+    if "RULE-SET,openai,AI-openai" not in rules:
+        rules.insert(0, "RULE-SET,openai,AI-openai")
+    write_yaml(profile, data)
+
+
+def write_rebuild_lock(meta: Path) -> None:
+    """Minimal reproducible-build metadata for adopt-learned validation."""
+    out = meta.parent
+    write_text(out / "sources.yaml", "default_root: sources\nsources: []\n")
+    write_text(out / "packs.yaml", "packs:\n  ai:\n    prefix: AI\n    services: services.yaml\n")
+    (out / "sources").mkdir(parents=True, exist_ok=True)
+    lock = {
+        "schema_version": 1,
+        "strict": True,
+        "probe_gate": "both",
+        "asn_mode": "drop",
+        "formats": ["mihomo"],
+        "packs": {"ai": {"prefix": "AI", "display_name": "AI"}},
+        "redistributable_only": False,
+        "rebuild": {
+            "sources": str(out / "sources.yaml"),
+            "packs": str(out / "packs.yaml"),
+            "pack": "ai",
+            "source_root": str(out / "sources"),
+            "max_age_days": 90,
+        },
+    }
+    write_text(out / "lock.json", json.dumps(lock, ensure_ascii=False, indent=2) + "\n")
+
+
+def write_learned(meta: Path, candidates: list[dict]) -> None:
+    write_text(
+        meta.parent / "learned-domains.json",
+        json.dumps({"version": 1, "candidates": candidates}, ensure_ascii=False, indent=2) + "\n",
+    )
+
+
+def adopt_plan(domains: list[str] | None = None, service: str = "openai") -> dict:
+    return {
+        "schema_version": 1,
+        "kind": "ai-rulec-plan",
+        "summary": "adopt exact learned openai domains",
+        "actions": [
+            {
+                "type": "adopt-learned",
+                "service": service,
+                "domains": domains or ["cdn.openai-example.com"],
+            }
+        ],
+    }
+
+
 def apply_plan(egress: str = "手动选择", **extra):
     action = {"type": "apply", "mapping": {"openai": egress}}
     action.update(extra.pop("action", {}))
@@ -328,6 +387,113 @@ class AgentPlanValidationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate JSON object key"):
                 load_plan(path)
 
+    def test_adopt_learned_validates_exact_observed_candidate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                        "last_seen": "2026-01-01T00:00:00+0000",
+                    }
+                ],
+            )
+            report, action = self.validate(adopt_plan(), profile, meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertEqual(report["warnings"], [])
+            self.assertEqual(action["service"], "openai")
+            self.assertEqual(action["domains"], ["cdn.openai-example.com"])
+            self.assertEqual(action["evidence"]["cdn.openai-example.com"]["count"], 2)
+
+    def test_adopt_learned_rejects_invented_misattributed_and_shared_domains(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    },
+                    {
+                        "domain": "sentry.io",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    },
+                ],
+            )
+            report, action = self.validate(adopt_plan(["invented.example.com"]), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            self.assertTrue(any("cannot invent catalog domains" in error for error in report["errors"]))
+
+            meta_data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            meta_data["proxy-groups"].append({"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]})
+            meta_data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(meta, meta_data)
+            report, _action = self.validate(
+                adopt_plan(["cdn.openai-example.com"], service="anthropic"), profile, meta
+            )
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("not anthropic" in error or ", not 'anthropic'" in error for error in report["errors"]))
+
+            report, _action = self.validate(adopt_plan(["sentry.io"]), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("shared infrastructure" in error for error in report["errors"]))
+
+    def test_adopt_learned_rejects_first_apply_inheriting_auto_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            report, action = self.validate(adopt_plan(), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            self.assertTrue(
+                any("create or migrate generated groups" in error and "url-test" in error for error in report["errors"])
+            )
+
+    def test_adopt_learned_requires_current_rebuild_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            report, action = self.validate(adopt_plan(), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            self.assertTrue(any("rebuild" in error or "lock.json" in error for error in report["errors"]))
+
 
 class AgentPlanExecutionTests(unittest.TestCase):
     def test_execute_defaults_to_dry_run_and_does_not_mutate(self) -> None:
@@ -490,6 +656,147 @@ class AgentPlanExecutionTests(unittest.TestCase):
             self.assertEqual(audit["mode"], "execute")
             self.assertFalse(audit["ok"])
             self.assertEqual(audit["plan"]["action"], "apply")
+
+    def test_adopt_learned_dry_run_writes_no_overlay_and_audits_domains(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            result = execute_plan(adopt_plan(), profile_path=profile, meta_path=meta)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["mode"], "dry-run")
+            self.assertFalse((meta.parent / "adopted-domains.json").exists())
+            audit = json.loads(
+                (meta.parent / "agent-plan-history.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+            )
+            self.assertEqual(audit["plan"]["action"], "adopt-learned")
+            self.assertEqual(audit["plan"]["service"], "openai")
+            self.assertEqual(audit["plan"]["domains"], ["cdn.openai-example.com"])
+
+    def test_adopt_learned_execute_writes_overlay_and_uses_adopt_runtime_attribution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=("/mock/mihomo", None),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan._run_adopt_rebuild",
+                    return_value={"ok": True, "adopted_domains": 1, "services": 1},
+                ) as rebuild,
+                mock.patch(
+                    "ai_rulec.agent_plan._apply_action",
+                    return_value={"ok": True, "runtime_failed": False},
+                ) as apply_action,
+            ):
+                result = execute_plan(adopt_plan(), profile_path=profile, meta_path=meta, yes=True)
+            self.assertTrue(result["ok"], result)
+            rebuild.assert_called_once()
+            apply_action.assert_called_once()
+            self.assertEqual(apply_action.call_args.kwargs["runtime_action"], "adopt-learned")
+            self.assertEqual(
+                apply_action.call_args.kwargs["runtime_details"]["domains"],
+                ["cdn.openai-example.com"],
+            )
+            overlay = json.loads((meta.parent / "adopted-domains.json").read_text(encoding="utf-8"))
+            self.assertIn(
+                "cdn.openai-example.com",
+                overlay["services"]["openai"]["domains"],
+            )
+            self.assertEqual(result["result"]["adopted"], 1)
+
+    def test_adopt_learned_runtime_failure_rolls_back_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=("/mock/mihomo", None),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan._run_adopt_rebuild",
+                    return_value={"ok": True, "adopted_domains": 1, "services": 1},
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan._apply_action",
+                    return_value={"ok": False, "runtime_failed": True},
+                ),
+            ):
+                result = execute_plan(adopt_plan(), profile_path=profile, meta_path=meta, yes=True)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["result"]["adoption_rollback"], "restored; artifacts rebuilt")
+            self.assertFalse((meta.parent / "adopted-domains.json").exists())
+
+    def test_adopt_learned_rebuild_failure_restores_overlay_before_apply(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            preserve_openai_group(profile)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            with (
+                mock.patch(
+                    "ai_rulec.agent_plan.paths.mihomo_binary",
+                    return_value=("/mock/mihomo", None),
+                ),
+                mock.patch(
+                    "ai_rulec.agent_plan._run_adopt_rebuild",
+                    side_effect=ValueError("adopt rebuild failed: fixture"),
+                ),
+                mock.patch("ai_rulec.agent_plan._apply_action") as apply_action,
+            ):
+                result = execute_plan(adopt_plan(), profile_path=profile, meta_path=meta, yes=True)
+            self.assertFalse(result["ok"])
+            self.assertIn("adopt rebuild failed", result["error"])
+            apply_action.assert_not_called()
+            self.assertFalse((meta.parent / "adopted-domains.json").exists())
 
     def test_doctor_and_rollback_actions_are_validated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

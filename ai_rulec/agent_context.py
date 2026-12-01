@@ -356,6 +356,12 @@ def _agent_plan_event_summary(event: dict[str, Any]) -> dict[str, Any]:
         "summary": plan.get("summary"),
         "mapping": plan.get("mapping") or {},
         "target": plan.get("target"),
+        "service": plan.get("service"),
+        "adopted_domains": (
+            len(plan.get("domains") or [])
+            if plan.get("action") == "adopt-learned" and isinstance(plan.get("domains") or [], list)
+            else 0
+        ),
         "validation_errors": len(validation_errors),
         "error_present": bool(event.get("error")),
     }
@@ -784,6 +790,7 @@ def build_agent_context(
             "auto_rollback": True,
             "runtime_trends": True,
             "agent_plan": True,
+            "agent_plan_actions": ["apply", "doctor", "rollback", "adopt-learned"],
             "agent_plan_commands": [
                 "ai-rulec agent-plan validate PLAN --latest",
                 "ai-rulec agent-plan execute PLAN --latest --dry-run",
@@ -804,6 +811,7 @@ def build_agent_context(
             "Do not reference url-test, fallback, or load-balance groups as final service egress when that conflicts with the service's egress_policy; required forbids them, preferred warns, and optional explicitly permits automatic switching.",
             "Do not send this context, raw profiles, subscription content, controller secrets, node names, or learned traffic metadata to third-party services.",
             "Learned domains are user traffic metadata; they are hidden unless the operator explicitly passed --include-learned-domains.",
+            "Catalog adoption is limited to the adopt-learned plan action: exact learner-observed hosts only, never invented domains or apex widening.",
             "ai-rulec cannot technically prevent a shell-capable local agent from bypassing it; this interface is the safer auditable standard path, not a sandbox.",
         ],
     }

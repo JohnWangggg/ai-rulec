@@ -23,6 +23,12 @@ from .agent_integration import (
     write_instructions,
 )
 from .agent_plan import execute_plan, load_plan, validate_plan
+from .adopt import (
+    adopted_path_for_out,
+    adoption_domains,
+    load_adoptions,
+    merge_adopted_services,
+)
 from .catalog import build_catalog
 from .egress import load_egress_policies
 from .emit import emit_all
@@ -112,6 +118,8 @@ def _probe_proxy(value: str) -> str | None:
 
 def _build(args: argparse.Namespace) -> int:
     sources_path = defaults.resolve("sources", args.sources)
+    services_path: str | None = None
+    registry_path: str | None = None
     if args.services:
         services_path = defaults.resolve("services", args.services)
         services = _load_yaml(services_path).get("services", {})
@@ -121,10 +129,10 @@ def _build(args: argparse.Namespace) -> int:
     else:
         from .packs import PackError, load_packs
 
-        registry = defaults.resolve("packs", args.packs)
+        registry_path = defaults.resolve("packs", args.packs)
         names = None if args.pack == "all" else [p for p in args.pack.split(",")]
         try:
-            services, packs = load_packs(names, registry_path=registry)
+            services, packs = load_packs(names, registry_path=registry_path)
         except PackError as exc:
             raise SystemExit(f"build: {exc}") from exc
     sources = _load_yaml(sources_path)
@@ -147,6 +155,27 @@ def _build(args: argparse.Namespace) -> int:
     out_dir = Path(args.out).expanduser() if args.out else Path.cwd() / "out"
     args.out = str(out_dir)
     os.makedirs(args.out, exist_ok=True)
+
+    adoptions = load_adoptions(adopted_path_for_out(out_dir))
+    adopted = adoption_domains(adoptions)
+    adopted_count = sum(len(domains) for domains in adopted.values())
+    if adopted_count:
+        services = merge_adopted_services(services, adoptions)
+
+    source_root = os.environ.get("SOURCE_ROOT") or str(
+        sources.get("default_root") or ".sources"
+    )
+    rebuild_info: dict[str, Any] = {
+        "sources": paths.portable_path(sources_path),
+        "source_root": paths.portable_path(source_root),
+        "max_age_days": int(args.max_age_days),
+    }
+    if services_path:
+        rebuild_info["services"] = paths.portable_path(services_path)
+    if registry_path:
+        rebuild_info["packs"] = paths.portable_path(registry_path)
+        rebuild_info["pack"] = args.pack
+
     try:
         rules, source_meta = load_rules(sources, services, args.max_age_days)
     except FileNotFoundError as exc:
@@ -195,6 +224,7 @@ def _build(args: argparse.Namespace) -> int:
         asn_mode=args.asn_mode,
         formats=formats,
         packs=packs,
+        rebuild=rebuild_info,
     )
 
     report: dict[str, Any] = {
@@ -213,6 +243,7 @@ def _build(args: argparse.Namespace) -> int:
         },
         "redistributable_only": bool(args.redistributable_only),
         "excluded_sources": excluded_sources,
+        "adopted_domains": adopted_count,
         "summary": coverage["summary"],
         "outputs": {
             "catalog": catalog_path,
@@ -1128,7 +1159,10 @@ def _learn(args: argparse.Namespace) -> int:
     if getattr(args, "snippet", False) and count:
         from .learn import load_service_catalog, render_snippet
 
-        catalog = load_service_catalog()
+        catalog = merge_adopted_services(
+            load_service_catalog(),
+            load_adoptions(adopted_path_for_out(out_dir)),
+        )
         fragment = render_snippet(report, catalog)
         print()
         if fragment:

@@ -32,7 +32,7 @@
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
 - 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态与运行时验证历史、一键 verified apply / 修复 / 回滚
-- 🤖 **本地 AI 控制平面**（`agent-init` + `agent-context` + `agent-plan`）：给 Claude Code / Codex / Gemini CLI 生成统一接入说明；agent 读取稳定 schema 的脱敏上下文，再提交狭窄 JSON plan；ai-rulec 校验服务/出口/危险组后才 dry-run 或执行，不执行 AI 写出的任意 shell
+- 🤖 **本地 AI 控制平面**（`agent-init` + `agent-context` + `agent-plan`）：给 Claude Code / Codex / Gemini CLI 生成统一接入说明；agent 读取稳定 schema 的脱敏上下文，再提交狭窄 JSON plan；ai-rulec 校验服务/出口/危险组或 learned-domain 证据后才 dry-run 或执行，不执行 AI 写出的任意 shell
 
 > **它不是什么**：不是规则仓库（仓库不含第三方规则文件），不提供代理节点或订阅，不托管 API Key。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
 
@@ -104,7 +104,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `learn` | 查看连接采样学到的漏网域名候选 | `--json`、`--snippet` |
 | `agent-init` | 生成 Claude Code / Codex / Gemini CLI 的控制平面接入说明 | `--for`、`--output`、`--force` |
 | `agent-context` | 给本地 AI agent 的只读脱敏控制平面上下文 | `--latest`、`--refresh-health`、`--include-learned-domains` |
-| `agent-plan` | 校验/执行本地 AI 提交的狭窄 JSON 变更计划 | `validate`、`execute`、`--dry-run`、`--yes` |
+| `agent-plan` | 校验/执行本地 AI 提交的狭窄 JSON 变更计划，含受控 learned-domain 采纳 | `validate`、`execute`、`--dry-run`、`--yes` |
 | `runtime-trends` | 汇总 verified apply 历史为确定性的长期运行趋势 | `--out`、`--meta`、`--limit`、`--json` |
 | `devprobe` | dev pack 服务端点探测（GitHub/npm/PyPI/Docker/HF…） | `--pack dev` |
 | `singbox` / `singbox-watch` / `surge` | 对应客户端的配置补丁与看护 | `--dry-run` |
@@ -183,7 +183,7 @@ ai-rulec agent-plan execute plan.json --latest --dry-run
 ai-rulec agent-plan execute plan.json --latest --yes
 ```
 
-v1 只有 `apply` / `doctor` / `rollback` 三类动作，每张 plan 一个动作。`apply` 的 service 必须存在于当前 build，egress 必须是存在的 `select` 组、`DIRECT`，或与服务 egress policy 兼容的自动切换组：`required` 拒绝、`preferred` warning、`optional` 允许。具体订阅节点、生成组保留前缀、未知字段和 shell-like 字符串仍会被拒绝。真实 apply 默认走 backup、强制 mihomo 内核验证、core reload、verified runtime 与 auto-rollback（mihomo 不可用时不探测、不变更）；执行输出只给机器可读摘要，不暴露 backup 路径或 probe URL。完整 schema 与边界见 [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)。
+v1 有 `apply` / `doctor` / `rollback` / `adopt-learned` 四类动作，每张 plan 一个动作。`apply` 的 service 必须存在于当前 build，egress 必须是存在的 `select` 组、`DIRECT`，或与服务 egress policy 兼容的自动切换组：`required` 拒绝、`preferred` warning、`optional` 允许。具体订阅节点、生成组保留前缀、未知字段和 shell-like 字符串仍会被拒绝。`adopt-learned` 只能采纳 learner 当前观察到且归因一致的精确 host，写入 build-local `adopted-domains.json`，随后按 lock 记录的输入 rebuild 并走同一条 verified apply 链；失败会尽力回滚 overlay 与本地产物。真实 apply 默认走 backup、强制 mihomo 内核验证、core reload、verified runtime 与 auto-rollback（mihomo 不可用时不探测、不变更）；执行输出只给机器可读摘要，不暴露 backup 路径或 probe URL。完整 schema 与边界见 [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)。
 
 ### 本地 AI 接入层（`agent-init`）
 
@@ -203,7 +203,7 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 
 归因分两层：主机名品牌命中优先；若主机名不含品牌，但连接的可执行名精确命中服务目录的 `known_processes`，进程证据可以把无品牌 CDN 主机归到对应服务。`node` / `python` / `git` 这类共享运行时只作为上下文，不会单独归因，避免把所有 Node 应用都误记成 npm。报告只保留进程 basename，不保留完整 `processPath`；mihomo 没提供进程字段时自动退回品牌证据。
 
-确认候选后，`ai-rulec learn --snippet` 会生成可粘贴的 services.yaml 片段；本地控制台的「复制采纳片段」按钮生成同一片段。片段注释会带上 `via=brand/process` 与命中进程。`config/services.yaml` 是整文件覆盖语义，片段必须手动合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。进程归因候选也可能是进程规则尚未重建/apply 的信号：若想整进程统一出口，先确认 `known_processes` 已进产物；只有想按主机名精细放行时才采纳域名。
+确认候选后有两条路径：推荐给本地 agent 的受控路径是 `agent-plan` 的 `adopt-learned` action——它只允许当前候选里的精确 host，写入 build-local adoption overlay，随后 rebuild + verified apply，失败会回滚；`ai-rulec learn --snippet` 和本地控制台的「复制采纳片段」仍保留为人工 fallback，用来生成可粘贴的 services.yaml 片段。片段注释会带上 `via=brand/process` 与命中进程。`config/services.yaml` 是整文件覆盖语义，手动片段必须合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。进程归因候选也可能是进程规则尚未重建/apply 的信号：若想整进程统一出口，先确认 `known_processes` 已进产物；只有想按主机名精细放行时才采纳域名。
 
 ## 各客户端写入方式
 

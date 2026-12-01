@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 from . import learn, paths
+from .adopt import adopted_path_for_out, load_adoptions, merge_adopted_services
 from .egress import load_egress_policies
 from .profile import discover_profiles, pick_profile
 from .runtime_check import HISTORY_FILE
@@ -267,7 +268,11 @@ def _learn_snippet_payload() -> dict[str, object]:
     """Paste-ready services.yaml fragment for the currently visible candidates."""
     payload = _learn_payload()
     candidates = payload.get("candidates") or []
-    fragment = learn.render_snippet({"candidates": candidates}, learn.load_service_catalog())
+    catalog = merge_adopted_services(
+        learn.load_service_catalog(),
+        load_adoptions(adopted_path_for_out(paths.resolve_out(None))),
+    )
+    fragment = learn.render_snippet({"candidates": candidates}, catalog)
     return {
         "ok": True,
         "missing": payload.get("missing"),
@@ -393,7 +398,7 @@ padding:12px;overflow:auto;max-height:260px;font-size:12px;white-space:pre-wrap}
 <table><thead><tr><th>时间</th><th>结果</th><th>退化</th><th>改善</th><th>变化</th><th>回滚</th></tr></thead><tbody id="runtime"></tbody></table>
 
 <h3>学习候选 <span class="pill" id="learn-at">–</span></h3>
-<div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。确认后点「复制采纳片段」，手动合入 config/services.yaml 并「重建规则」；本控制台不直接改规则。「忽略」后该域名不再出现在列表中。</div>
+<div class="sub" id="learn-hint" style="margin:2px 0 6px">疑似漏网的 AI 域名。受控闭环可走 agent-plan 的 adopt-learned；人工 fallback 是点「复制采纳片段」，手动合入 config/services.yaml 并「重建规则」。本控制台不直接改规则；「忽略」后该域名不再出现在列表中。</div>
 <table><thead><tr><th>域名</th><th>候选服务</th><th>证据</th><th>次数</th><th>首见</th><th>末见</th><th></th></tr></thead><tbody id="learned"></tbody></table>
 <div style="margin-top:8px"><button id="copy-snippet" disabled>复制采纳片段</button></div>
 <pre id="snippet" style="display:none"></pre>

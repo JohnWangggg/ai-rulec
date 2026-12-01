@@ -27,7 +27,7 @@ ai-rulec agent-context --latest --include-learned-domains
 | `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 历史/趋势与 agent-plan 审计摘要 |
 | `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
 | `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
-| `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-init` 接入模板与 `agent-plan` 的 validate/execute 入口 |
+| `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-init` 接入模板、`agent-plan` 的 validate/execute 入口与可用 action 类型（含 `adopt-learned`） |
 | `safety_rules` | agent 必须遵守的边界与安全规则 |
 
 `profile.services` 是 agent 做出口判断的主要入口：
@@ -84,8 +84,8 @@ ai-rulec agent-context --latest --include-learned-domains
 
 agent 应遵守输出中的 `safety_rules`：
 
-1. 不直接编辑 profile、provider、订阅、备份或 ai-rulec state。
-2. 变更优先表达为 `agent-plan` JSON，并经 `agent-plan validate/execute` 走 backup、内核验证与 verified runtime；不要为了绕过校验直接编辑或执行任意 shell。
+1. 不直接编辑 profile、provider、订阅、备份、services.yaml/catalog、adoption overlay 或 ai-rulec state。
+2. 变更优先表达为 `agent-plan` JSON，并经 `agent-plan validate/execute` 走 backup、内核验证与 verified runtime；不要为了绕过校验直接编辑或执行任意 shell。learned-domain 采纳只能使用 `adopt-learned` action 中的精确已观察 host。
 3. 不把 `url-test` / `fallback` / `load-balance` 当作长会话 AI 服务的最终出口，除非用户明确接受中途换 IP。
 4. 不把上下文、原始 profile、订阅、controller secret、节点名或学习到的流量元数据发给第三方。
 

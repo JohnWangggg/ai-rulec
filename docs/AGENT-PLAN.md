@@ -12,7 +12,7 @@ ai-rulec agent-plan execute plan.json --latest --yes
 
 也可以用 `--profile PATH` 代替 `--latest`；`--meta` 默认可从最近 build/out 解析。输出永远是 JSON，适合本地 agent 或 harness 直接消费。
 
-- `validate` 只做静态与目标 profile 校验，不改文件、不做运行时探测；合法时退出码 0，非法时退出码 1。
+- `validate` 只做静态与目标 profile/build 校验，不改文件、不做运行时探测；合法时退出码 0，非法时退出码 1。
 - `execute` 默认就是 dry-run；`--dry-run` 只是把这个默认写明确。只有显式 `--yes` 才会真实变更。
 - `--yes` 与 `--dry-run` 互斥。
 - 真实执行失败、或 verified runtime 出现 regression 时退出码为 1；即使自动回滚已经成功，退出码仍为 1，因为这次 AI 方案本身不可接受。
@@ -78,21 +78,53 @@ egress 校验故意收窄：
 
 恢复目标 profile 最近一份 ai-rulec 备份；`restore_rules` 默认 `true`。plan 不接受备份路径，避免 AI 任意选择文件来源；恢复后真实执行会尝试 reload core。
 
+### `adopt-learned`
+
+```json
+{
+  "type": "adopt-learned",
+  "service": "openai",
+  "domains": ["exact.observed-host.example"]
+}
+```
+
+把 learner 已经观察到的漏网域名纳入服务目录的**本机构建叠加层**，并走完 rebuild + verified apply 闭环。允许字段只有 `type`、`service`、`domains`。
+
+校验边界：
+
+- `service` 必须存在于当前 build meta；`domains` 每张 plan 最多 20 个。
+- 每个 domain 必须是当前 `learned-domains.json` 中仍然存在的候选，且归因服务包含指定 `service`；agent 不能 invent catalog domains。
+- 必须使用 learner 观察到的**精确小写 host**。不会自动放宽到 apex；共享基础设施 apex（例如共享遥测/挑战/云域名条目）直接拒绝。
+- 已经被 generated provider 或 adoption overlay 覆盖的域名会被拒绝，避免把 stale learned report 当成新变更。
+- 多服务同时命中的候选允许指定其中一个服务，但 validation 会 warning；单次观察计数为 1 的候选也只 warning，是否采纳仍取决于用户明确批准。
+- malformed 的 `adopted-domains.json` 会让 validation 失败，ai-rulec 不会静默覆盖人工状态。
+- 当前 build 的 `lock.json` 必须带有 reproducible rebuild metadata。旧版本 build 没有这段信息时，先用当前 ai-rulec 重新跑一次 `build`。
+- adoption 的 re-apply 不会显式改 egress，但如果 profile 里还有缺失或旧 DIRECT-only 生成组，re-apply 可能按当前 inferred egress 创建/迁移这些组。validation 会披露该副作用；若推断结果是自动切换组且违反受影响服务的 egress policy，plan 会被拒绝，应先执行一次显式安全的 apply plan。
+
+真实执行顺序固定为：
+
+1. 写入 `out/adopted-domains.json`（POSIX 0600）；它不编辑 `services.yaml`，也不会创建新 service/pack。
+2. 按 lock 中记录的 sources/packs/services、source snapshot root、formats、probe gate、ASN mode、strict/redistributable 选项重建当前 out。命令是 fixed argv，不把 plan 字段拼进 shell；已有 `probes.json` 会复用，adoption 不会变成一次新的网络探测扫描。
+3. 确认 adopted host 真的进入 `<service>.domain.yaml`；如果 probe gate 或 ownership 仍把它排除，动作失败。
+4. 用空 mapping re-apply 当前 meta：backup、强制 mihomo 校验、原子写、core reload、verified runtime、auto-rollback。
+
+如果 rebuild、apply 或 runtime verification 失败，ai-rulec 会尽力恢复之前的 adoption overlay，并再重建一次本地产物，避免未验证域名留在后续 build 或当前 artifact 中。这是本地最佳努力事务，不是分布式事务：进程被强杀或磁盘错误仍可能留下需要人工复查的中间态。
+
 ## 执行结果与隐私边界
 
-`execute` 输出是面向 agent 的摘要，不照搬内部 apply/doctor/rollback 原始报告：
+`execute` 输出是面向 agent 的摘要，不照搬内部 apply/doctor/rollback/rebuild 原始报告：
 
 - 不输出具体 backup 文件路径，也不输出精确 rollback shell 命令；YAML/mihomo 等多行解析或校验错误只保留首行/位置摘要，不回显可能包含节点名或 secret 的 profile 摘录。
 - runtime 只输出状态、regression/improvement id 与计数，不输出 probe URL 或完整样本。
 - home 路径折叠为 `~`；非 home 的显式 profile 路径仍可能作为本地操作上下文出现。
-- 每次成功解析的 `execute` 调用（包括 dry-run、validation/action 失败与真实执行）都会向本地 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary、action、mapping/target、mode 与结果摘要；verified apply 还会另外向 `runtime-history.jsonl` 写入带前后样本的 `type: verified-apply` 记录，并标记 `source: agent-plan`，用于事后归因与趋势分析；`ai-rulec runtime-trends --json` 和 `agent-context` 的 `runtime.trends` 会把这些记录聚合成重复 regression、rollback 结果和来源计数。两个文件都位于 meta 所在目录，POSIX 平台权限为 0600。
+- 每次成功解析的 `execute` 调用（包括 dry-run、validation/action 失败与真实执行）都会向本地 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary、action、mapping/target 或 adopt service/domains、mode 与结果摘要；verified apply 还会另外向 `runtime-history.jsonl` 写入带前后样本的 `type: verified-apply` 记录，并标记 `source: agent-plan`，用于事后归因与趋势分析；`ai-rulec runtime-trends --json` 和 `agent-context` 的 `runtime.trends` 会把这些记录聚合成重复 regression、rollback 结果和来源计数。两个文件都位于 meta 所在目录，POSIX 平台权限为 0600。
 
 这张边界不是沙箱：有 shell 权限的 agent 仍然可以绕过 ai-rulec 直接改文件。`agent-plan` 的价值在于提供一条更窄、可审计、可验证、可回滚的标准路径；harness 或用户也更容易审查一张 JSON plan，而不是审查任意 shell 片段。
 
 ## v1 明确不做的事
 
-- 不执行 shell、Python、AppleScript 或任意外部命令。
-- 不修改 `services.yaml` / catalog，也不自动采纳 learned domains。
+- 不执行 shell、Python、AppleScript 或任意外部命令；唯一例外是 ai-rulec 自己用 fixed argv 调用当前 Python 模块完成 rebuild。
+- 不直接编辑 `services.yaml` / catalog 源文件；`adopt-learned` 只写 build-local adoption overlay，且域名必须来自 learner 证据。
 - 不创建、删除或重命名客户端策略组。
 - 不允许一张 plan 串多个 mutation；失败事务语义先保持简单。
 - 不建模或验证“住宅 IP / 支付出口 / 地区风控”这类当前无法本地证明的属性；egress policy v1 只判断中途换出口 IP 的稳定性要求。

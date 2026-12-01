@@ -19,7 +19,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 ## 会写哪些本地数据
 
 - `.sources/`：上游仓库副本（已 gitignore）。
-- `out*/`：catalog、coverage、规则产物、lock（已 gitignore）。学习报告 `learned-domains.json` 还会包含候选域名、命中次数/时间、示例链路和进程可执行名 basename；完整 `processPath`（可能含用户目录）不会被写入。`runtime-history.jsonl` 位于 meta 所在目录（通常是 build/out），记录 verified apply 的时间、profile/backup 路径、脱敏后的 probe URL（userinfo/query/fragment 不落盘）、状态码/错误与前后对比，POSIX 平台文件权限会设为 0600；如用 `--runtime-check` 添加内网地址，该地址也会留在本机历史中。
+- `out*/`：catalog、coverage、规则产物、lock（已 gitignore）。lock 还会记录可复现 build 所需的本地 config/source snapshot 路径；home 内路径以 `~` 折叠，但它们仍是本机布局信息。学习报告 `learned-domains.json` 还会包含候选域名、命中次数/时间、示例链路和进程可执行名 basename；完整 `processPath`（可能含用户目录）不会被写入。受控采纳后，`adopted-domains.json` 会记录已采纳的精确域名、时间与来源，POSIX 平台权限为 0600。`runtime-history.jsonl` 位于 meta 所在目录（通常是 build/out），记录 verified apply 的时间、profile/backup 路径、脱敏后的 probe URL（userinfo/query/fragment 不落盘）、状态码/错误与前后对比，POSIX 平台文件权限会设为 0600；如用 `--runtime-check` 添加内网地址，该地址也会留在本机历史中。
 - FlClash/Hiddify/Surge 配置目录中的备份、`AI-Rules/`、watch state、日志。
 - **状态目录**（`AI_RULEC_STATE` 可覆盖，否则 `ai-rulec/` 位于平台状态根下）：
   - macOS：`~/.local/state/ai-rulec/`（遵循 `XDG_STATE_HOME`）
@@ -35,7 +35,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 
 `agent-context` 本身不写文件，但会把脱敏后的本地控制平面状态打印到 stdout；调用它的 AI harness/终端可能自行记录。输出会折叠 home 路径，并排除 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 与 backup 路径；learned domains 默认隐藏，只有显式 `--include-learned-domains` 才输出。它仍可能包含 profile 文件名、策略组名、服务归属、计数、warning/error 文本，以及服务目录作者写入的 `egress_policy.notes`；不要在 notes 中放节点名、账号、内网地址或凭证，也不要把输出原样转发给不可信第三方。
 
-`agent-plan validate` 只读 plan/profile/build meta，不写文件。`agent-plan execute` 的真实 apply/rollback/doctor 会执行对应本地 mutation；其 stdout 是面向 agent 的摘要，不输出 backup 文件路径、精确 rollback shell 或 probe URL，但可能包含 profile 路径、服务名和策略组名。verified apply 部分仍会把脱敏 probe 结果写入本机 `runtime-history.jsonl`，并标记 `source: agent-plan`；每次成功解析的 execute 调用还会向本机 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary/action/mode 与结果摘要。
+`agent-plan validate` 只读 plan/profile/build meta/learned candidates，不写文件。`agent-plan execute` 的真实 apply/rollback/doctor/adopt-learned 会执行对应本地 mutation；其 stdout 是面向 agent 的摘要，不输出 backup 文件路径、精确 rollback shell 或 probe URL，但可能包含 profile 路径、服务名、策略组名和本次明确采纳的域名。verified apply 部分仍会把脱敏 probe 结果写入本机 `runtime-history.jsonl`，并标记 `source: agent-plan`；每次成功解析的 execute 调用还会向本机 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary/action/mode 与结果摘要；adopt-learned 的 audit 会记录 service 与 exact domains，因为这是事后复查采纳证据所必需的最小信息。
 
 ## 不会做什么
 

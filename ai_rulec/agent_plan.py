@@ -7,8 +7,10 @@ before any mutation is attempted.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +20,14 @@ import yaml
 
 from . import paths
 from .agent_context import display_path, redact_agent_value
+from .adopt import (
+    ADOPTED_FILE,
+    adopt_domains,
+    adoption_domains,
+    covered_by_service_domains,
+    load_adoptions,
+    write_adoptions,
+)
 from .egress import (
     auto_switch_decision,
     egress_policies_from_meta,
@@ -42,6 +52,8 @@ from .runtime_check import (
     runtime_now,
 )
 from .health import proxy_url_from_config
+from .learn import LEARNED_FILE, normalize_host, read_suggestions
+from .normalize import is_shared_apex
 
 PLAN_SCHEMA_VERSION = 1
 PLAN_KIND = "ai-rulec-plan"
@@ -50,7 +62,9 @@ ACTION_FIELDS = {
     "apply": {"type", "mapping", "target", "verify_runtime", "auto_rollback"},
     "doctor": {"type", "fix"},
     "rollback": {"type", "restore_rules"},
+    "adopt-learned": {"type", "service", "domains"},
 }
+MAX_ADOPT_DOMAINS = 20
 SHELLISH_TOKENS = ("`", "$(", "${", "\n", "\r", "\x00", "&&", "||", ";", "|", "<", ">")
 
 
@@ -284,6 +298,233 @@ def _sanitize_agent_payload(value: Any, *, key: str | None = None) -> Any:
     return value
 
 
+def _learned_candidates(meta_file: Path) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Observed learner candidates for the build containing ``meta_file``."""
+    path = meta_file.parent / LEARNED_FILE
+    report = read_suggestions(path)
+    if report is None:
+        return {}, f"{LEARNED_FILE} is missing or malformed; run ai-rulec watch/learn before adopt-learned"
+    result: dict[str, dict[str, Any]] = {}
+    for item in report.get("candidates") or []:
+        if not isinstance(item, dict):
+            continue
+        domain = normalize_host(item.get("domain"))
+        if domain:
+            result[domain] = item
+    return result, None
+
+
+def _adoption_overlay_error(path: Path) -> str | None:
+    """Reject malformed overlay state rather than silently replacing it."""
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"adoption overlay is unreadable: {type(exc).__name__}"
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("services"), dict):
+        return "adoption overlay has an unsupported schema; fix or remove adopted-domains.json"
+    return None
+
+
+def _rebuild_command(meta_file: Path) -> tuple[list[str], dict[str, str]]:
+    """Fixed argv for reproducing the current build, plus its source-root env.
+
+    Older builds do not carry enough information to rebuild from an arbitrary
+    cwd.  In that case adopt-learned fails validation instead of guessing.
+    """
+    lock_path = meta_file.parent / "lock.json"
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError("adopt-learned requires lock.json; run ai-rulec build again") from None
+    if not isinstance(lock, dict):
+        raise ValueError("adopt-learned requires a valid lock.json; run ai-rulec build again")
+    rebuild = lock.get("rebuild")
+    if not isinstance(rebuild, dict):
+        raise ValueError(
+            "this build lacks rebuild metadata; run ai-rulec build once with the current ai-rulec version"
+        )
+
+    out_dir = meta_file.parent
+
+    def _config_path(key: str) -> str:
+        raw = rebuild.get(key)
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError(f"rebuild metadata is missing {key}; run ai-rulec build again")
+        expanded = paths.expand_portable_path(raw, base=out_dir)
+        if not expanded.is_file():
+            raise ValueError(f"build config recorded in lock.json is no longer available: {key}")
+        return str(expanded)
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "ai_rulec.cli",
+        "build",
+        "--out",
+        str(out_dir),
+        "--sources",
+        _config_path("sources"),
+    ]
+    if rebuild.get("services") is not None:
+        cmd.extend(["--services", _config_path("services")])
+    else:
+        cmd.extend(["--packs", _config_path("packs")])
+        pack = rebuild.get("pack")
+        if not isinstance(pack, str) or not pack.strip():
+            pack = ",".join(str(key) for key in (lock.get("packs") or {}))
+        if not pack:
+            raise ValueError("rebuild metadata does not identify the selected pack")
+        cmd.extend(["--pack", pack])
+
+    max_age = rebuild.get("max_age_days", 90)
+    if not isinstance(max_age, int) or isinstance(max_age, bool) or not 0 <= max_age <= 3650:
+        raise ValueError("rebuild metadata has an invalid max_age_days")
+    cmd.extend(["--max-age-days", str(max_age)])
+
+    formats_raw = lock.get("formats") or ["mihomo"]
+    allowed = {"mihomo", "sing-box", "surge", "tower", "flclash"}
+    formats = [str(item) for item in formats_raw if str(item) in allowed] if isinstance(formats_raw, list) else []
+    if not formats:
+        raise ValueError("lock.json does not record a reproducible output format set")
+    cmd.extend(["--formats", *formats])
+
+    probe_gate = str(lock.get("probe_gate") or "both")
+    if probe_gate not in {"off", "dns", "mismatch", "both"}:
+        raise ValueError("lock.json records an invalid probe_gate")
+    asn_mode = str(lock.get("asn_mode") or "drop")
+    if asn_mode not in {"keep", "drop"}:
+        raise ValueError("lock.json records an invalid asn_mode")
+    cmd.extend(["--probe-gate", probe_gate, "--asn-mode", asn_mode])
+    if lock.get("strict") is False:
+        cmd.append("--raw")
+    if lock.get("redistributable_only") is True:
+        cmd.append("--redistributable-only")
+    if (out_dir / "probes.json").is_file():
+        # Adoption must not turn into a surprise network scan.  Existing probe
+        # evidence is reused; newly curated exact hosts simply have no probe
+        # negative flag, while upstream domains keep their original gate.
+        cmd.append("--reuse-probes")
+
+    source_root = rebuild.get("source_root")
+    if not isinstance(source_root, str) or not source_root.strip():
+        raise ValueError("rebuild metadata is missing source_root; run ai-rulec build again")
+    expanded_root = paths.expand_portable_path(source_root, base=out_dir)
+    if not expanded_root.is_dir():
+        raise ValueError("rule source snapshots recorded in lock.json are no longer available")
+    env = os.environ.copy()
+    env["SOURCE_ROOT"] = str(expanded_root)
+    # The rebuild subprocess may run from a different cwd than the source
+    # checkout.  Pin the import root of the currently running ai-rulec package
+    # so `python -m ai_rulec.cli` reproduces this installation instead of
+    # depending on cwd or a globally installed different copy.
+    package_root = str(Path(__file__).resolve().parent.parent)
+    pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = package_root + (os.pathsep + pythonpath if pythonpath else "")
+    return cmd, env
+
+
+def _provider_covered_domains(path: Path, domains: list[str]) -> set[str]:
+    """Domains already covered by a generated mihomo domain provider."""
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return set()
+    suffixes: list[str] = []
+    payload = data.get("payload") if isinstance(data, dict) else []
+    for item in payload if isinstance(payload, list) else []:
+        if not isinstance(item, str):
+            continue
+        value = item.strip()
+        if value.startswith("DOMAIN-SUFFIX,"):
+            value = value.split(",", 1)[1]
+        elif value.startswith("+."):
+            value = value[2:]
+        elif value.startswith("."):
+            value = value[1:]
+        value = value.strip().lower().rstrip(".")
+        if value:
+            suffixes.append(value)
+    covered: set[str] = set()
+    for domain in domains:
+        if any(domain == suffix or domain.endswith("." + suffix) for suffix in suffixes):
+            covered.add(domain)
+    return covered
+
+
+def _run_adopt_rebuild(
+    meta_file: Path,
+    *,
+    service: str | None = None,
+    domains: list[str] | None = None,
+) -> dict[str, Any]:
+    cmd, env = _rebuild_command(meta_file)
+    try:
+        completed = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=env,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("adopt rebuild timed out after 180 seconds") from exc
+    output = (completed.stdout or "") + "\n" + (completed.stderr or "")
+    if completed.returncode != 0:
+        first = next((line.strip() for line in output.splitlines() if line.strip()), "build failed")
+        raise ValueError(f"adopt rebuild failed: {_agent_safe_text(first)}")
+    try:
+        report = json.loads(completed.stdout or "{}")
+    except ValueError:
+        report = {}
+    if not isinstance(report, dict) or not report.get("ok"):
+        raise ValueError("adopt rebuild verification failed")
+    emitted = 0
+    if service and domains:
+        provider = meta_file.parent / "AI-Rules" / f"{service}.domain.yaml"
+        covered = _provider_covered_domains(provider, domains)
+        missing = [domain for domain in domains if domain not in covered]
+        if missing:
+            raise ValueError(
+                "adopt rebuild did not emit adopted domain(s): "
+                + ", ".join(missing)
+                + "; probe gating or ownership excluded them"
+            )
+        emitted = len(domains)
+    return {
+        "ok": True,
+        "adopted_domains": int(report.get("adopted_domains") or 0),
+        "services": int(((report.get("summary") or {}).get("services")) or 0),
+        "emitted_domains": emitted,
+    }
+
+
+def _restore_adoption_overlay(path: Path, original_text: str | None) -> None:
+    if original_text is None:
+        path.unlink(missing_ok=True)
+        return
+    data = json.loads(original_text)
+    write_adoptions(path, data)
+
+
+def _restore_overlay_and_build_artifacts(
+    overlay_path: Path,
+    original_text: str | None,
+    meta_path: Path,
+) -> str:
+    """Roll back overlay state and regenerate artifacts without the adopted hosts."""
+    try:
+        _restore_adoption_overlay(overlay_path, original_text)
+    except (OSError, ValueError) as exc:
+        return f"failed: {type(exc).__name__}"
+    try:
+        _run_adopt_rebuild(meta_path)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
+        return "restored; artifact rebuild failed"
+    return "restored; artifacts rebuilt"
+
+
 def _validate_egress(
     target: str,
     *,
@@ -406,7 +647,7 @@ def validate_plan(
         elif action_type not in ACTION_FIELDS:
             errors.append(f"unknown action type: {action_type!r}")
         else:
-            if action_type == "apply" and meta_error:
+            if action_type in {"apply", "adopt-learned"} and meta_error:
                 errors.append(meta_error)
             unknown_action = sorted(set(raw_action) - ACTION_FIELDS[action_type])
             if unknown_action:
@@ -558,6 +799,144 @@ def validate_plan(
                     errors.append("rollback.restore_rules must be boolean")
                     restore_rules = True
                 normalized["restore_rules"] = restore_rules
+
+            elif action_type == "adopt-learned":
+                raw_service = raw_action.get("service")
+                service = ""
+                if not isinstance(raw_service, str) or not raw_service.strip():
+                    errors.append("adopt-learned.service must be a non-empty string")
+                else:
+                    service = raw_service.strip().lower()
+                    if service != raw_service.strip():
+                        errors.append(f"service {raw_service!r} must be lowercase")
+                    if _shellish(service):
+                        errors.append(f"service {service!r} contains shell-like/control characters")
+                    elif services and service not in services:
+                        errors.append(f"service {service!r} is not present in the current build meta")
+
+                raw_domains = raw_action.get("domains")
+                if not isinstance(raw_domains, list) or not raw_domains:
+                    errors.append("adopt-learned.domains must be a non-empty list")
+                    raw_domains = []
+                if len(raw_domains) > MAX_ADOPT_DOMAINS:
+                    errors.append(f"adopt-learned accepts at most {MAX_ADOPT_DOMAINS} domains per plan")
+
+                candidates, learned_error = _learned_candidates(meta_file)
+                if learned_error:
+                    errors.append(learned_error)
+                overlay_path = meta_file.parent / ADOPTED_FILE
+                overlay_error = _adoption_overlay_error(overlay_path)
+                if overlay_error:
+                    errors.append(overlay_error)
+                try:
+                    _rebuild_command(meta_file)
+                except ValueError as exc:
+                    errors.append(str(exc))
+                adopted_existing = adoption_domains(load_adoptions(overlay_path))
+
+                # Adoption is meant to refresh rule content, but re-apply can
+                # also create/migrate generated groups on a profile that has
+                # not been applied before.  Apply the same inferred-egress
+                # policy check as an empty apply, and always disclose that
+                # side effect instead of hiding it inside a catalog action.
+                affected_services = (
+                    _target_affected_services(profile_data, meta, services, set())
+                    if services
+                    else []
+                )
+                if affected_services and profile_data:
+                    inferred = infer_target(profile_data)
+                    inferred_type = groups.get(inferred or "", "builtin" if not inferred else "unknown")
+                    decision = (
+                        strongest_auto_switch_decision(egress_policies, affected_services)
+                        if inferred_type in AUTO_SWITCH_GROUP_TYPES
+                        else "allow"
+                    )
+                    target_label = inferred or "DIRECT"
+                    message = (
+                        f"adopt-learned re-apply would create or migrate generated groups for "
+                        f"{', '.join(affected_services)} using inferred egress {target_label!r}"
+                    )
+                    if inferred_type in AUTO_SWITCH_GROUP_TYPES:
+                        message += (
+                            f", a {inferred_type} group; strongest affected service policy is {decision}"
+                        )
+                    if decision == "forbid":
+                        errors.append(message + "; run an explicit safe apply plan before adoption")
+                    else:
+                        warnings.append(message)
+
+                normalized_domains: list[str] = []
+                evidence: dict[str, dict[str, Any]] = {}
+                for raw_domain in raw_domains:
+                    if not isinstance(raw_domain, str):
+                        errors.append("adopt-learned.domains entries must be strings")
+                        continue
+                    domain = normalize_host(raw_domain)
+                    if not domain or domain != raw_domain:
+                        errors.append(
+                            f"domain {raw_domain!r} must be the exact lowercase observed host"
+                        )
+                        continue
+                    if domain in normalized_domains:
+                        errors.append(f"duplicate adopted domain {domain!r}")
+                        continue
+                    if is_shared_apex(domain):
+                        errors.append(
+                            f"domain {domain!r} is shared infrastructure; adopting it as a service suffix is forbidden"
+                        )
+                        continue
+                    candidate = candidates.get(domain)
+                    if candidate is None:
+                        errors.append(
+                            f"domain {domain!r} is not a current learned candidate; agent-plan cannot invent catalog domains"
+                        )
+                        continue
+                    raw_candidate_services = candidate.get("services")
+                    candidate_services = (
+                        sorted(str(item) for item in raw_candidate_services)
+                        if isinstance(raw_candidate_services, list)
+                        else []
+                    )
+                    if service and service not in candidate_services:
+                        errors.append(
+                            f"domain {domain!r} is attributed to {', '.join(candidate_services) or 'no service'}, not {service!r}"
+                        )
+                        continue
+                    if len(candidate_services) > 1:
+                        warnings.append(
+                            f"domain {domain!r} also matches {', '.join(item for item in candidate_services if item != service)}; adopting only under {service}"
+                        )
+                    if covered_by_service_domains(domain, adopted_existing.get(service, [])):
+                        errors.append(f"domain {domain!r} is already covered by the adoption overlay")
+                        continue
+                    provider = meta_file.parent / "AI-Rules" / f"{service}.domain.yaml"
+                    if provider.is_file() and domain in _provider_covered_domains(provider, [domain]):
+                        errors.append(f"domain {domain!r} is already covered by the generated provider")
+                        continue
+                    try:
+                        count = int(candidate.get("count") or 0)
+                    except (TypeError, ValueError):
+                        count = 0
+                    if count < 2:
+                        warnings.append(
+                            f"domain {domain!r} has only one learner observation; explicit user approval is required"
+                        )
+                    normalized_domains.append(domain)
+                    evidence[domain] = {
+                        "count": count,
+                        "last_seen": candidate.get("last_seen"),
+                        "evidence": (
+                            sorted(str(item) for item in candidate.get("evidence") or [])
+                            if isinstance(candidate.get("evidence") or [], list)
+                            else []
+                        ),
+                    }
+                if raw_domains and not normalized_domains:
+                    errors.append("adopt-learned has no adoptable domains")
+                normalized["service"] = service
+                normalized["domains"] = normalized_domains
+                normalized["evidence"] = evidence
     elif actions:
         errors.append("each action must be an object")
 
@@ -636,6 +1015,8 @@ def _apply_action(
     meta_path: Path,
     dry_run: bool,
     plan_summary: str = "",
+    runtime_action: str = "apply",
+    runtime_details: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     verify_runtime = bool(action.get("verify_runtime", True)) and not dry_run
     auto_rollback = bool(action.get("auto_rollback", True))
@@ -739,9 +1120,10 @@ def _apply_action(
         "source": "agent-plan",
         "plan": {
             "summary": plan_summary,
-            "action": "apply",
+            "action": runtime_action,
             "mapping": action.get("mapping") or {},
             "target": action.get("target"),
+            **(runtime_details or {}),
         },
     }
     if verification.get("limitations"):
@@ -754,6 +1136,87 @@ def _apply_action(
         result["history_error"] = f"{type(exc).__name__}: {exc}"
     result["runtime"] = _runtime_summary(verification)
     result["runtime_failed"] = verification.get("status") == "fail"
+    return result
+
+
+def _adopt_learned_action(
+    action: dict[str, Any],
+    *,
+    profile_path: str,
+    meta_path: Path,
+    dry_run: bool,
+    plan_summary: str = "",
+) -> dict[str, Any]:
+    """Adopt exact learned hosts, rebuild the catalog, then verified-apply.
+
+    The overlay write is transactional on a best-effort basis: if rebuild,
+    profile mutation, or runtime verification fails, the previous overlay is
+    restored so an unverified host cannot silently become part of later builds.
+    """
+    service = str(action.get("service") or "")
+    domains = [str(item) for item in action.get("domains") or []]
+    evidence = action.get("evidence") if isinstance(action.get("evidence"), dict) else {}
+    overlay_path = meta_path.parent / ADOPTED_FILE
+
+    if dry_run:
+        return {
+            "ok": True,
+            "service": service,
+            "domains": domains,
+            "evidence": evidence,
+            "adopted": 0,
+            "rebuild": {"status": "skipped", "reason": "dry-run does not rebuild"},
+            "runtime": {"status": "skipped", "reason": "dry-run does not change the runtime"},
+        }
+
+    # Fail before touching the overlay when either half of the chain cannot run.
+    _require_mihomo_validator()
+    _rebuild_command(meta_path)
+
+    try:
+        original_text = overlay_path.read_text(encoding="utf-8") if overlay_path.exists() else None
+    except OSError as exc:
+        raise ValueError(f"cannot read adoption overlay: {type(exc).__name__}") from exc
+
+    _data, added, already_present = adopt_domains(
+        overlay_path,
+        service=service,
+        domains=domains,
+        source="agent-plan",
+    )
+    try:
+        rebuild = _run_adopt_rebuild(meta_path, service=service, domains=domains)
+        apply_result = _apply_action(
+            {"mapping": {}, "target": None, "verify_runtime": True, "auto_rollback": True},
+            profile_path=profile_path,
+            meta_path=meta_path,
+            dry_run=False,
+            plan_summary=plan_summary,
+            runtime_action="adopt-learned",
+            runtime_details={"service": service, "domains": domains},
+        )
+    except (ValueError, OSError, subprocess.TimeoutExpired, yaml.YAMLError) as exc:
+        rollback_status = _restore_overlay_and_build_artifacts(
+            overlay_path, original_text, meta_path
+        )
+        raise ValueError(
+            f"{_agent_safe_text(exc)}; adoption overlay rollback: {rollback_status}"
+        ) from exc
+
+    result: dict[str, Any] = {
+        "ok": not apply_result.get("runtime_failed"),
+        "service": service,
+        "domains": domains,
+        "evidence": evidence,
+        "adopted": len(added),
+        "already_present": already_present,
+        "rebuild": rebuild,
+        "apply": apply_result,
+    }
+    if apply_result.get("runtime_failed"):
+        result["adoption_rollback"] = _restore_overlay_and_build_artifacts(
+            overlay_path, original_text, meta_path
+        )
     return result
 
 
@@ -787,6 +1250,9 @@ def _append_plan_audit(
         record["plan"]["fix"] = bool(action.get("fix", True))
     elif action.get("type") == "rollback":
         record["plan"]["restore_rules"] = bool(action.get("restore_rules", True))
+    elif action.get("type") == "adopt-learned":
+        record["plan"]["service"] = action.get("service")
+        record["plan"]["domains"] = action.get("domains") or []
     if action_result is not None:
         record["result"] = action_result
     if error:
@@ -878,6 +1344,20 @@ def execute_plan(
                 "warnings": report.get("warnings") or [],
                 "errors": report.get("errors") or [],
             }
+        elif action_type == "adopt-learned":
+            action_result = _adopt_learned_action(
+                action,
+                profile_path=str(profile_path),
+                meta_path=meta_file,
+                dry_run=dry_run,
+                plan_summary=plan.get("summary") if isinstance(plan.get("summary"), str) else "",
+            )
+            result["action"].update(
+                {
+                    "service": action.get("service"),
+                    "domains": action.get("domains") or [],
+                }
+            )
         elif action_type == "rollback":
             report = restore_profile(
                 profile_path,

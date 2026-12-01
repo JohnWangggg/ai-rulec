@@ -33,6 +33,25 @@ def state_dir() -> Path:
     return platforms.state_home() / "ai-rulec"
 
 
+def portable_path(path: str | Path) -> str:
+    """Persist a local path without embedding the account name when possible."""
+    resolved = Path(path).expanduser().resolve()
+    home_dir = platforms.home().resolve()
+    try:
+        relative = resolved.relative_to(home_dir)
+    except ValueError:
+        return str(resolved)
+    return "~" if str(relative) == "." else "~/" + relative.as_posix()
+
+
+def expand_portable_path(path: str | Path, *, base: str | Path | None = None) -> Path:
+    """Expand a path written by :func:`portable_path`; relative paths use base."""
+    candidate = Path(path).expanduser()
+    if candidate.is_absolute() or base is None:
+        return candidate
+    return (Path(base).expanduser() / candidate).resolve()
+
+
 def record_build(out: str | Path) -> Path:
     """Remember where the last successful build wrote its artifacts."""
     path = state_dir() / LAST_BUILD

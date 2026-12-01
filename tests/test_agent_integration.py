@@ -31,6 +31,8 @@ class AgentIntegrationRenderTests(unittest.TestCase):
         self.assertIn("ai-rulec agent-plan execute plan.json --latest --yes", text)
         self.assertIn("Never directly edit profile", text)
         self.assertIn("egress_policy", text)
+        self.assertIn("adopt-learned", text)
+        self.assertIn("Never invent a", text)
 
         frontmatter = text.split("---\n", 2)[1]
         parsed = yaml.safe_load(frontmatter)

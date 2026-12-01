@@ -90,6 +90,7 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 9. 只有用户明确批准同一张 plan 后，才能 `execute --yes`。
 10. validation 失败只能修改 plan，不能绕过 ai-rulec 直接编辑文件或执行自造 shell。
 11. 不关闭 verified runtime 或 auto-rollback。
+12. learned-domain 闭环只能使用 `adopt-learned`：域名必须是 learner 当前观察到的精确 host，不能 invent、不能 apex widening、不能手动编辑 services.yaml/catalog/overlay。
 
 ## 边界
 

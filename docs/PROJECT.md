@@ -43,7 +43,7 @@
 | 各客户端各写一套 | 一份 catalog 编译 mihomo / sing-box / Surge |
 | 规则正确就认为可用 | probe + agent health + 出口推断 + apply 前后运行时回归证据 + runtime-trends 长期记忆 |
 | 订阅刷新后人工修 | 检测 profile 重写并自动重放 |
-| 本地 AI 自己翻原始配置/执行 shell | agent-init 生成统一接入说明，agent-context 提供脱敏状态，agent-plan 校验并受控执行 |
+| 本地 AI 自己翻原始配置/执行 shell | agent-init 生成统一接入说明，agent-context 提供脱敏状态，agent-plan 校验并受控执行出口调整与 learned-domain 采纳 |
 | “AI 服务一律不能自动切换”的硬编码启发式 | 服务级 egress policy：required/preferred/optional 统一驱动 verify/apply/status/agent-plan |
 
 ## 阶段

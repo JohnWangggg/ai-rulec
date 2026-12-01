@@ -158,6 +158,7 @@ def emit_all(
     asn_mode: str = "keep",
     formats: tuple[str, ...] = ("mihomo",),
     packs: dict[str, Any] | None = None,
+    rebuild: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if asn_mode not in ("keep", "drop"):
         raise ValueError("asn_mode must be 'keep' or 'drop'")
@@ -452,6 +453,7 @@ def emit_all(
         catalog=catalog,
         artifacts=artifacts,
         packs=packs,
+        rebuild=rebuild,
     )
 
 
@@ -468,6 +470,7 @@ def _write_lock(
     catalog: dict[str, Any],
     artifacts: dict[str, str],
     packs: dict[str, Any] | None = None,
+    rebuild: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     lock = {
         "schema_version": 1,
@@ -506,6 +509,8 @@ def _write_lock(
         },
         "artifacts": artifacts,
     }
+    if rebuild:
+        lock["rebuild"] = rebuild
     lock_path = os.path.join(outdir, "lock.json")
     with open(lock_path, "w", encoding="utf-8") as fh:
         json.dump(lock, fh, ensure_ascii=False, indent=2, sort_keys=True)
