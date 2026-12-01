@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **per-source 贡献矩阵：来源价值与静默抓取失败审计**：`coverage.json` 新增 `sources` 段，记录每个上游来源的 domain/process/ASN/CIDR 规则贡献、routed/unrouted 拆分与贡献服务列表；矩阵从 `source_meta` 播种，因此文件缺失或上游变空的来源以 `empty: true` 显式出现，而不是从审计中消失（`load_rules` 只在全部来源缺失时才报错，单个来源静默失败此前完全不可见）。`verify` 对零贡献来源按名 warning（来源名是公开上游元数据，无脱敏需要）；build JSON 报告携带完整矩阵，`agent-context` 的 `build.coverage.sources` 暴露紧凑计数，unrouted 高属于来源覆盖宽度的固有属性而不作为问题信号。新增矩阵计算、curated seed 排除、多来源计数、零贡献 warning 与 agent-context 紧凑化回归测试。
+
 ## [0.26.0] - 2026-12-01
 
 ### Added

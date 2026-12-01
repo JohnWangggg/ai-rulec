@@ -295,3 +295,41 @@ class CurationWarningTests(unittest.TestCase):
         warnings, checks = self._run({})
         self.assertFalse(any("curation" in w for w in warnings))
         self.assertIn("curation", checks)
+
+
+class SourceMatrixWarningTests(unittest.TestCase):
+    """verify surfaces silently-empty sources; unrouted noise does not warn."""
+
+    def _run(self, sources) -> tuple[list[str], dict]:
+        from ai_rulec.verify import _collect_warnings
+
+        warnings: list[str] = []
+        checks: dict = {}
+        coverage = {"summary": {}, "conflicts": {}, "sources": sources}
+        _collect_warnings(coverage, None, warnings, checks)
+        return warnings, checks
+
+    def test_empty_source_warns_and_names_source(self) -> None:
+        # Source names are public upstream metadata, safe to name directly.
+        warnings, checks = self._run(
+            {
+                "jinx": {"domain_rules": 10, "empty": False},
+                "deadsrc": {"domain_rules": 0, "empty": True},
+            }
+        )
+        self.assertTrue(any("deadsrc" in w for w in warnings))
+        self.assertEqual(checks["sources"], {"total": 2, "empty": 1})
+
+    def test_unrouted_domains_do_not_warn(self) -> None:
+        warnings, _ = self._run(
+            {"loyalsoldier": {"domain_rules": 100, "unrouted_domains": 30, "empty": False}}
+        )
+        self.assertFalse(any("sources" in w for w in warnings))
+
+    def test_missing_sources_section_is_tolerated(self) -> None:
+        from ai_rulec.verify import _collect_warnings
+
+        warnings: list[str] = []
+        checks: dict = {}
+        _collect_warnings({"summary": {}, "conflicts": {}}, None, warnings, checks)
+        self.assertNotIn("sources", checks)

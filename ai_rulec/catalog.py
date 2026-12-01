@@ -525,6 +525,70 @@ def build_catalog(
         "curation": _curation_conflicts(services),
     }
 
+    # Per-source contribution stats.  Seeded from source_meta so a configured
+    # source whose fetch silently failed (missing/empty files) still appears
+    # with zero counts instead of vanishing from the audit entirely.  All data
+    # here is public upstream metadata -- no hostnames, no traffic-derived
+    # content -- so it is safe to expose on every surface.
+    source_stats: dict[str, Any] = {}
+    for name in sorted(source_meta):
+        source_stats[name] = {
+            "domain_rules": 0,
+            "routed_domains": 0,
+            "process_rules": 0,
+            "ip_asn_rules": 0,
+            "ip_cidr_rules": 0,
+            "services": set(),
+        }
+    for domain, entry in domains.items():
+        contributing = {src["source"] for src in entry["sources"] if src["source"] != "curated"}
+        for name in contributing:
+            stat = source_stats.setdefault(
+                name,
+                {
+                    "domain_rules": 0,
+                    "routed_domains": 0,
+                    "process_rules": 0,
+                    "ip_asn_rules": 0,
+                    "ip_cidr_rules": 0,
+                    "services": set(),
+                },
+            )
+            stat["domain_rules"] += 1
+            if entry["services"]:
+                stat["routed_domains"] += 1
+                stat["services"].update(entry["services"])
+    for item in processes:
+        stat = source_stats.get(item["source"])
+        if stat is not None:
+            stat["process_rules"] += 1
+    for item in ip_asns:
+        stat = source_stats.get(item["source"])
+        if stat is not None:
+            stat["ip_asn_rules"] += 1
+    for item in ip_cidrs:
+        stat = source_stats.get(item["source"])
+        if stat is not None:
+            stat["ip_cidr_rules"] += 1
+    sources_summary: dict[str, Any] = {}
+    for name, stat in sorted(source_stats.items()):
+        total_rules = (
+            stat["domain_rules"]
+            + stat["process_rules"]
+            + stat["ip_asn_rules"]
+            + stat["ip_cidr_rules"]
+        )
+        sources_summary[name] = {
+            "domain_rules": stat["domain_rules"],
+            "routed_domains": stat["routed_domains"],
+            "unrouted_domains": stat["domain_rules"] - stat["routed_domains"],
+            "process_rules": stat["process_rules"],
+            "ip_asn_rules": stat["ip_asn_rules"],
+            "ip_cidr_rules": stat["ip_cidr_rules"],
+            "services": sorted(stat["services"]),
+            "empty": total_rules == 0,
+        }
+
     probe_counts = Counter(
         entry.get("probe_status")
         for entry in domains.values()
@@ -573,6 +637,7 @@ def build_catalog(
         "generated_at": catalog["generated_at"],
         "summary": summary,
         "services": service_summary,
+        "sources": sources_summary,
         "conflicts": conflicts,
     }
     return catalog, coverage

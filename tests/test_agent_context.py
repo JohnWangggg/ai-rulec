@@ -198,6 +198,45 @@ class AgentContextTests(unittest.TestCase):
             self.assertNotIn("adopted-host.example", rendered)
             self.assertNotIn("sentry.io", rendered)
 
+    def test_build_sources_matrix_is_compact_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, out, meta = make_layout(root)
+            coverage = json.loads((out / "coverage.json").read_text(encoding="utf-8"))
+            coverage["sources"] = {
+                "jinx": {
+                    "domain_rules": 10,
+                    "routed_domains": 9,
+                    "unrouted_domains": 1,
+                    "process_rules": 2,
+                    "ip_asn_rules": 0,
+                    "ip_cidr_rules": 0,
+                    "services": ["openai"],
+                    "empty": False,
+                },
+                "deadsrc": {
+                    "domain_rules": 0,
+                    "routed_domains": 0,
+                    "unrouted_domains": 0,
+                    "process_rules": 0,
+                    "ip_asn_rules": 0,
+                    "ip_cidr_rules": 0,
+                    "services": [],
+                    "empty": True,
+                },
+            }
+            (out / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
+
+            context = build_agent_context(profile, out=out, meta=meta)
+            sources = context["build"]["coverage"]["sources"]
+
+            self.assertEqual(sources["jinx"]["domain_rules"], 10)
+            self.assertEqual(sources["jinx"]["unrouted_domains"], 1)
+            self.assertTrue(sources["deadsrc"]["empty"])
+            # The service list stays in the artifact; context keeps counts only
+            # to stay compact.
+            self.assertNotIn("services", sources["jinx"])
+
     def test_direct_primary_egress_is_policy_violation_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

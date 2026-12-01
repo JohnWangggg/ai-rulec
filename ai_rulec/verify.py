@@ -448,6 +448,22 @@ def _collect_warnings(
     if stale:
         warnings.append(f"stale sources: {', '.join(stale)}")
 
+    source_stats = coverage.get("sources")
+    if isinstance(source_stats, dict):
+        empty_sources = sorted(
+            name for name, stat in source_stats.items()
+            if isinstance(stat, dict) and stat.get("empty")
+        )
+        checks["sources"] = {
+            "total": len(source_stats),
+            "empty": len(empty_sources),
+        }
+        if empty_sources:
+            warnings.append(
+                f"sources contributed no rules: {', '.join(empty_sources)} "
+                "(fetch failure or empty upstream files)"
+            )
+
     curation = conflicts.get("curation", {})
     if isinstance(curation, dict):
         checks["curation"] = curation_compact(curation)

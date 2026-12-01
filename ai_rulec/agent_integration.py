@@ -94,7 +94,10 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
    collisions). Report the counts to the user and point them at
    `coverage.json` `conflicts.curation` for the values; do not paste host
    values into chat unless the user asks, since adopted hosts can be
-   traffic-derived.
+   traffic-derived. `build.coverage.sources` is public upstream metadata you
+   may quote freely: a source with `empty: true` means its fetch failed or
+   its files went empty — report that fact; high `unrouted_domains` is a
+   broad source's inherent shape, not a problem.
 
 2. If the user only asked for diagnosis, explain the relevant fields from the
    context. Do not invent missing state, node names, or secret material.

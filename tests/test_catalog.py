@@ -468,3 +468,85 @@ class CurationConflictTests(unittest.TestCase):
             coverage["conflicts"]["curation"]["duplicate_known_domains"],
             {"dup.example.com": ["alpha", "beta"]},
         )
+
+
+class SourceMatrixTests(unittest.TestCase):
+    """Per-source contribution stats: public upstream metadata, seeded from
+    source_meta so silent fetch failures stay visible."""
+
+    def _build(self, rules, services, meta):
+        return build_catalog(rules, services, meta)
+
+    def test_zero_rule_source_appears_empty(self) -> None:
+        # A configured source whose files are missing/empty contributes no
+        # rules; it must still appear in the matrix instead of vanishing.
+        meta = {"jinx": {"files": {}}, "deadsrc": {"files": {}}}
+        _, coverage = self._build(
+            [_domain("openai.com", "openai")], SERVICES, meta
+        )
+        sources = coverage["sources"]
+        self.assertIn("deadsrc", sources)
+        self.assertTrue(sources["deadsrc"]["empty"])
+        self.assertEqual(sources["deadsrc"]["domain_rules"], 0)
+        self.assertFalse(sources["jinx"]["empty"])
+
+    def test_routed_and_unrouted_split(self) -> None:
+        meta = {"jinx": {"files": {}}}
+        rules = [
+            _domain("openai.com", "openai"),
+            _domain("unattributable.example", None),
+        ]
+        _, coverage = self._build(rules, SERVICES, meta)
+        jinx = coverage["sources"]["jinx"]
+        self.assertEqual(jinx["domain_rules"], 2)
+        self.assertEqual(jinx["routed_domains"], 1)
+        self.assertEqual(jinx["unrouted_domains"], 1)
+        self.assertEqual(jinx["services"], ["openai"])
+
+    def test_process_asn_cidr_counts(self) -> None:
+        from ai_rulec.models import Rule
+
+        def _rule(kind: str, value: str) -> Rule:
+            return Rule(
+                source="jinx",
+                path=".sources/jinx.yaml",
+                lineno=1,
+                kind=kind,
+                value=value,
+                service_hint="openai",
+            )
+
+        meta = {"jinx": {"files": {}}}
+        rules = [
+            _rule("process", "ChatGPT"),
+            _rule("ip_asn", "AS14061"),
+            _rule("ip_cidr", "1.2.3.0/24"),
+        ]
+        _, coverage = self._build(rules, SERVICES, meta)
+        jinx = coverage["sources"]["jinx"]
+        self.assertEqual(jinx["process_rules"], 1)
+        self.assertEqual(jinx["ip_asn_rules"], 1)
+        self.assertEqual(jinx["ip_cidr_rules"], 1)
+        self.assertFalse(jinx["empty"])
+
+    def test_curated_seeds_do_not_count_as_source_contribution(self) -> None:
+        # Curated known_domains enter the catalog seeded with source "curated";
+        # they are the user's own catalog, not upstream contribution.
+        meta = {"jinx": {"files": {}}}
+        _, coverage = self._build([], SERVICES, meta)
+        jinx = coverage["sources"]["jinx"]
+        self.assertEqual(jinx["domain_rules"], 0)
+        self.assertTrue(jinx["empty"])
+
+    def test_multi_source_domain_counts_once_per_source(self) -> None:
+        meta = {"jinx": {"files": {}}, "v2fly": {"files": {}}}
+
+        def _both(value: str) -> list:
+            return [
+                _domain(value, "openai", source="jinx"),
+                _domain(value, "openai", source="v2fly"),
+            ]
+
+        _, coverage = self._build(_both("openai.com"), SERVICES, meta)
+        self.assertEqual(coverage["sources"]["jinx"]["domain_rules"], 1)
+        self.assertEqual(coverage["sources"]["v2fly"]["domain_rules"], 1)

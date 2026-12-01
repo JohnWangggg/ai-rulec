@@ -282,6 +282,16 @@ def _build_section(out: Path, meta_path: Path) -> dict[str, Any]:
                 "curation_conflicts": curation_compact(
                     (coverage.get("conflicts") or {}).get("curation") or {}
                 ),
+                "sources": {
+                    str(name): {
+                        "domain_rules": int(stat.get("domain_rules", 0) or 0),
+                        "routed_domains": int(stat.get("routed_domains", 0) or 0),
+                        "unrouted_domains": int(stat.get("unrouted_domains", 0) or 0),
+                        "empty": bool(stat.get("empty")),
+                    }
+                    for name, stat in (coverage.get("sources") or {}).items()
+                    if isinstance(stat, dict)
+                },
             }
         )
     if meta_path.is_file():

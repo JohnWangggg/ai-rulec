@@ -40,6 +40,7 @@
 |---|---|
 | 几千行平铺域名 | 服务目录 + 角色 + 来源 + 置信度 |
 | 上游同步后不知道少了什么 | 连续 build 的 coverage diff：服务/域名/进程/ASN/CIDR/来源变化可审计，服务消失或域名清零进入 verify warning 与 agent-context 摘要 |
+| 来源抓取失败无人发现 | per-source 贡献矩阵：每个来源的 domain/process/ASN/CIDR 贡献与路由率写入 coverage.json，零贡献来源进入 verify warning |
 | 只生成规则文件 | 生成 + 校验 + 幂等 apply + rollback + watch |
 | 各客户端各写一套 | 一份 catalog 编译 mihomo / sing-box / Surge |
 | 规则正确就认为可用 | probe + agent health + 出口推断 + apply 前后运行时回归证据 + runtime-trends 长期记忆 |

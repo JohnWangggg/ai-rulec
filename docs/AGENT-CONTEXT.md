@@ -55,6 +55,8 @@ ai-rulec agent-context --latest --include-learned-domains
 
 `build.coverage.curation_conflicts` 是目录自洽审计的纯计数摘要：`duplicate_known_domains`（同一 host 被多个服务策展）、`shared_apex_overclaims`（策展共享基础设施 apex）、`alias_collisions`（alias 被多个服务声明）。三类都是确定性 bug，agent 应把计数报告给用户并指向本地 `coverage.json` 的 `conflicts.curation`；具体 host/alias 值不要贴进对话，除非用户明确要求，因为 adopted host 可能来自本机流量。
 
+`build.coverage.sources` 是每个上游规则源的贡献矩阵紧凑版：`domain_rules` / `routed_domains` / `unrouted_domains` / `empty`。全部来自公开上游元数据，不含 host 或流量内容，agent 可以直接引用。`empty: true` 的来源意味着抓取失败或上游文件为空——这是确定性事实，值得报告给用户；`unrouted_domains` 高是来源覆盖宽度的固有属性（如 Loyalsoldier category-ai 包含共享基础设施），不是问题信号。完整的 per-source services 列表在 `coverage.json`，同样可以自由读取。
+
 ## runtime.trends
 
 `runtime.trends` 是对 `runtime-history.jsonl` 的确定性聚合，schema 与 `ai-rulec runtime-trends` 相同。它只汇总最近有界窗口内的 `verified-apply` 事实，不做主观评分：

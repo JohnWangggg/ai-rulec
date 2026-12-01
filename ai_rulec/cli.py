@@ -267,6 +267,7 @@ def _build(args: argparse.Namespace) -> int:
         "curation_conflicts": curation_compact(
             (coverage.get("conflicts") or {}).get("curation") or {}
         ),
+        "sources": coverage.get("sources") or {},
         "outputs": {
             "catalog": catalog_path,
             "coverage": coverage_path,
