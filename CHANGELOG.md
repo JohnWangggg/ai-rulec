@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-01
+
 ### Added
 
 - **catalog curation 自洽性审计：`conflicts.curation`**：`build` 现在对服务目录本身做确定性自洽审计，检测三类无合法解释的 curation bug——`duplicate_known_domains`（同一规范化 host 被多个服务策展，归属静默取决于迭代顺序）、`shared_apex_overclaims`（策展 `sentry.io` 这类共享基础设施 apex，会错误声称所有无关租户）、`alias_collisions`（同一 alias 含服务 id 被多个服务声明，来源匹配结果不确定）。与 copilot/openai 生态基础设施共享造成的 `multi_service` / `hint_domain_mismatch` 固有歧义不同，这些 finding 一定代表策展错误；已知有意重复（如 `git` 进程同属 github/gitlab）不算冲突。审计值写入 `coverage.json` 的 `conflicts.curation`；`verify` 按计数 warning，build JSON 报告与 `agent-context` 的 `build.coverage.curation_conflicts` 只暴露计数，因为 adopted host 可能来自本机流量。agent 接入说明同步要求只报告计数并指向本地 artifact。新增 catalog 检测、规范化、compact 脱敏、verify warning 与 agent-context 回归测试。
