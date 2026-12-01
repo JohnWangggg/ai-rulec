@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from .egress import egress_policies_from_meta, egress_policy_for, load_egress_policies
 from . import __version__, defaults, paths
 from .learn import DISMISSED_FILE, LEARNED_FILE, discover_controller, load_dismissed, read_suggestions
 from .merge import AUTO_SWITCH_GROUP_TYPES, BUILTIN_TARGETS
@@ -262,6 +263,7 @@ def _build_section(out: Path, meta_path: Path) -> dict[str, Any]:
             section["meta"].update(
                 {
                     "services": _meta_services(meta),
+                    "egress_policies": egress_policies_from_meta(meta),
                     "counts": {
                         "rule_providers": len(meta.get("rule-providers") or {}),
                         "proxy_groups": len(meta.get("proxy-groups") or []),
@@ -646,6 +648,7 @@ def build_agent_context(
     """Build schema-v1 context; network only when ``refresh_health`` is true."""
     out_dir = paths.resolve_out(out)
     meta_path = paths.resolve_meta(meta)
+    egress_policies = load_egress_policies(meta_path)
     status = None
     profile_error = None
     if profile_path:
@@ -659,6 +662,7 @@ def build_agent_context(
                 check_agents_run=refresh_health,
                 timeout=timeout,
                 workers=workers,
+                egress_policies=egress_policies,
             )
         except (OSError, ValueError, yaml.YAMLError) as exc:
             profile_error = f"{type(exc).__name__}: {exc}"
@@ -674,8 +678,13 @@ def build_agent_context(
         dangerous = info.get("dangerous_exit_targets") or []
         risky_groups = {str(item.get("group")) for item in dangerous}
         services = group_info.get("services") or {}
-        for entry in services.values():
-            entry["auto_switch_risk"] = str(entry.get("group")) in risky_groups
+        for service_name, entry in services.items():
+            entry["egress_policy"] = egress_policy_for(egress_policies, str(service_name))
+            direct_targets = [entry.get("egress") or {}, *(entry.get("fallbacks") or [])]
+            entry["auto_switch_risk"] = any(
+                bool(target.get("auto_switch")) for target in direct_targets
+            )
+            entry["egress_policy_violation"] = str(entry.get("group")) in risky_groups
         profile = {
             "ok": status.get("ok"),
             "path": display_path(str(status.get("profile"))),

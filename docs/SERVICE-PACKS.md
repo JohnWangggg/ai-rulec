@@ -27,6 +27,9 @@ services:
       - github.com
       - api.github.com
     known_processes: [git, gh]
+    egress_policy:             # 可选；缺省等同 stability: required
+      stability: required
+      notes: Account, Git and SSH sessions should not change exit IP mid-operation.
     probes:                    # 可选；目前只有 dev pack 使用
       - type: http
         url: https://api.github.com/
@@ -52,7 +55,30 @@ services:
 | `aliases` | 否 | 来源匹配、用户输入归一化 |
 | `known_domains` | 是 | 编译为 `DOMAIN-SUFFIX` 规则 |
 | `known_processes` | 否 | 编译为 `PROCESS-NAME` 规则（mihomo classical provider）；同时作为 `learn` 的进程归因证据 |
+| `egress_policy` | 否 | 服务级出口稳定性策略；缺省为 `stability: required` |
 | `probes` | 否 | 出口可达性检查；不参与规则文本生成 |
+
+### 服务级 egress policy
+
+`egress_policy` v1 刻意只建模 ai-rulec 能在本地执行/观察的一个维度：长会话中途换出口 IP 是否可接受。
+
+```yaml
+egress_policy:
+  stability: required   # required | preferred | optional
+  notes: 单行说明，最多 300 字符；会进入 agent-context，不要写秘密
+```
+
+| `stability` | 语义 | 自动切换组（`url-test` / `fallback` / `load-balance` / sing-box `urltest`） |
+|---|---|---|
+| `required` | 默认；长会话/账号/风控敏感服务必须保持出口稳定 | `agent-plan` 拒绝；`apply` / `status` / `verify` 报告违规 warning |
+| `preferred` | 可用性可让步，但仍偏向固定出口 | `agent-plan` warning 后允许；人工表面仍 warning |
+| `optional` | 明确允许为了可用性自动切换，例如大文件下载 | 不作为危险出口发现；`agent-plan` 允许 |
+
+缺省为 `required` 是保守设计：现有服务与自定义服务不需要迁移，只有明确知道可接受自动切换的服务才应 opt down。`notes` 是解释性元数据，不影响匹配；它会随编译产物与 `agent-context` 暴露给本地 agent，所以不要写节点名、账号、内网地址或凭证。
+
+编译后，规范化策略会进入 `coverage.json` 的 service summary 与 `mihomo-meta.yaml` 的 `x-ai-rulec-egress-policies` 扩展字段；`mihomo-config.yaml` 不携带该扩展，避免把 ai-rulec 元数据交给核心解析。`verify` / `apply` / `status` / `agent-plan` / `agent-context` 都读取同一模型，而不是各自硬编码“AI 一律不能自动切换”。当前 v1 不建模无法本地验证的“住宅 IP / 支付出口”属性，避免伪精确。
+
+内置 dev pack 的初版取向：`github` / `gitlab` 为 `required`；多数包仓库为 `preferred`；`docker` / `huggingface` 的大文件下载为 `optional`。AI pack 未逐项重复声明，因此全部按缺省 `required` 编译。
 
 `PROCESS-NAME` 本身是进程级规则，不按目的域名收窄：一旦规则被评估到且可执行名命中，该连接就按对应规则组处理。ai-rulec 的 mihomo 产物刻意让所有服务的精确域名先评估，因此进程规则实际表现为“域名未覆盖后的进程级兜底”；在这个兜底范围内，该进程去往未知目的地的所有连接都会命中。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。
 

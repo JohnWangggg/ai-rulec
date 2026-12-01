@@ -18,6 +18,12 @@ import yaml
 
 from . import paths
 from .agent_context import display_path, redact_agent_value
+from .egress import (
+    auto_switch_decision,
+    egress_policies_from_meta,
+    egress_policy_for,
+    strongest_auto_switch_decision,
+)
 from .merge import AUTO_SWITCH_GROUP_TYPES, infer_target, meta_prefixes
 from .profile import (
     apply_profile,
@@ -83,6 +89,119 @@ def _meta_services(meta: dict[str, Any]) -> set[str]:
         provider = parts[1]
         services.add(provider[:-7] if provider.endswith("-domain") else provider)
     return services
+
+
+def _meta_service_groups(meta: dict[str, Any]) -> dict[str, str]:
+    """Expected generated group name for each service in the build meta.
+
+    This mirrors merge_profile's ``<PREFIX>-<service>`` naming.  It is more
+    reliable than inferring ownership from already-written RULE-SET lines,
+    especially before the first apply has inserted those rules.
+    """
+    group_names = {
+        str(group.get("name"))
+        for group in (meta.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    }
+    result: dict[str, str] = {}
+    for rule in meta.get("rules") or []:
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) != 3 or parts[0].upper() != "RULE-SET":
+            continue
+        provider, target = parts[1], parts[2]
+        service = provider[:-7] if provider.endswith("-domain") else provider
+        # RULE-SET ownership is exact, so hyphenated prefixes/service names do
+        # not need ambiguous splitting and a parent group cannot be mistaken
+        # for a service group.
+        if target in group_names and target.endswith(f"-{service}"):
+            result.setdefault(service, target)
+    return result
+
+
+def _target_affected_services(
+    profile_data: dict[str, Any],
+    meta: dict[str, Any],
+    services: set[str],
+    mapped_services: set[str],
+) -> list[str]:
+    """Services whose egress would actually be set from the fallback target.
+
+    agent-plan applies with ``preserve_existing_proxies=True``.  An existing
+    generated service group therefore keeps its current non-DIRECT choice even
+    when it is absent from the plan mapping.  Only missing generated groups —
+    or legacy empty/DIRECT-only groups migrated by merge_profile — inherit the
+    explicit or inferred fallback target.
+    """
+    profile_groups = {
+        str(group.get("name")): group
+        for group in (profile_data.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    }
+    meta_groups = _meta_service_groups(meta)
+    affected: list[str] = []
+    for service in sorted(services - set(mapped_services)):
+        group_name = meta_groups.get(service)
+        group = profile_groups.get(group_name or "")
+        if not isinstance(group, dict):
+            affected.append(service)
+            continue
+        old_proxies = [
+            str(proxy)
+            for proxy in (group.get("proxies") or [])
+            if isinstance(proxy, str)
+        ]
+        if old_proxies in (["DIRECT"], []):
+            affected.append(service)
+    return affected
+
+
+def _existing_auto_switch_warnings(
+    profile_data: dict[str, Any],
+    meta: dict[str, Any],
+    services: set[str],
+    mapped_services: set[str],
+    egress_policies: dict[str, Any] | None,
+) -> list[str]:
+    """Warn about pre-existing risky egresses that a partial plan preserves.
+
+    They are not hard validation failures because the plan did not introduce
+    them; blocking every unrelated local change until the whole profile is
+    clean would make agent-plan unusable.  They still belong in the report so
+    the agent cannot mistake "this plan is valid" for "the profile has no
+    egress-policy violations".
+    """
+    profile_groups = {
+        str(group.get("name")): group
+        for group in (profile_data.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    }
+    meta_groups = _meta_service_groups(meta)
+    warnings: list[str] = []
+    for service in sorted(services - set(mapped_services)):
+        group_name = meta_groups.get(service)
+        group = profile_groups.get(group_name or "")
+        if not isinstance(group, dict):
+            continue
+        seen: set[str] = set()
+        for proxy in group.get("proxies") or []:
+            if not isinstance(proxy, str) or proxy in seen:
+                continue
+            seen.add(proxy)
+            target_group = profile_groups.get(proxy)
+            if not isinstance(target_group, dict):
+                continue
+            target_type = str(target_group.get("type") or "unknown").lower()
+            if target_type not in AUTO_SWITCH_GROUP_TYPES:
+                continue
+            policy = egress_policy_for(egress_policies, service)
+            if auto_switch_decision(policy) == "allow":
+                continue
+            warnings.append(
+                f"existing generated group {group_name!r} preserves {proxy!r}, "
+                f"a {target_type} egress for {service} stability={policy.get('stability')}; "
+                "this plan does not change that service"
+            )
+    return warnings
 
 
 def _group_info(data: dict[str, Any]) -> tuple[dict[str, str], set[str], set[str]]:
@@ -173,6 +292,11 @@ def _validate_egress(
     proxies: set[str],
     label: str,
     errors: list[str],
+    warnings: list[str],
+    egress_policies: dict[str, Any] | None = None,
+    service: str | None = None,
+    policy_override: dict[str, Any] | None = None,
+    subject: str | None = None,
 ) -> None:
     shell = _shellish(target)
     if shell:
@@ -186,9 +310,17 @@ def _validate_egress(
     if target in groups:
         group_type = groups[target]
         if group_type in AUTO_SWITCH_GROUP_TYPES:
-            errors.append(
-                f"{label}: {target!r} is a {group_type} group; mid-session exit-IP changes are not allowed in agent-plan v1"
+            policy = policy_override or egress_policy_for(egress_policies, service)
+            decision = auto_switch_decision(policy)
+            affected = subject or service or "the default service"
+            message = (
+                f"{label}: {target!r} is a {group_type} group; mid-session exit-IP changes "
+                f"conflict with {affected} stability={policy.get('stability')}"
             )
+            if decision == "forbid":
+                errors.append(message)
+            elif decision == "warn":
+                warnings.append(message)
         elif group_type != "select":
             errors.append(f"{label}: {target!r} is a {group_type} group, not a select egress group")
         return
@@ -258,6 +390,11 @@ def validate_plan(
     groups, generated_groups, proxy_names = _group_info(profile_data)
     services = _meta_services(meta)
     reserved_prefixes = meta_prefixes(meta)
+    try:
+        egress_policies = egress_policies_from_meta(meta, strict=True)
+    except ValueError as exc:
+        egress_policies = {}
+        errors.append(f"invalid service egress policy metadata: {_agent_safe_text(exc)}")
     normalized: dict[str, Any] | None = None
     action_type = None
 
@@ -312,12 +449,41 @@ def validate_plan(
                         proxies=proxy_names,
                         label=f"mapping.{service}",
                         errors=errors,
+                        warnings=warnings,
+                        egress_policies=egress_policies,
+                        service=service,
                     )
+                warnings.extend(
+                    _existing_auto_switch_warnings(
+                        profile_data,
+                        meta,
+                        services,
+                        set(normalized_mapping),
+                        egress_policies,
+                    )
+                )
                 if target is not None:
                     if not isinstance(target, str) or not target.strip():
                         errors.append("apply.target must be a non-empty string")
                     else:
                         target = target.strip()
+                        target_services = (
+                            _target_affected_services(
+                                profile_data, meta, services, set(normalized_mapping)
+                            )
+                            if services
+                            else []
+                        )
+                        target_decision = (
+                            strongest_auto_switch_decision(egress_policies, target_services)
+                            if target_services
+                            else "allow"
+                        )
+                        target_stability = {
+                            "forbid": "required",
+                            "warn": "preferred",
+                            "allow": "optional",
+                        }[target_decision]
                         _validate_egress(
                             target,
                             groups=groups,
@@ -325,21 +491,43 @@ def validate_plan(
                             proxies=proxy_names,
                             label="target",
                             errors=errors,
+                            warnings=warnings,
+                            policy_override={"stability": target_stability},
+                            subject="unmapped services",
                         )
                 if not normalized_mapping and not target:
                     errors.append("apply requires at least one mapping or an explicit target")
                 if target is None and profile_data:
                     inferred = infer_target(profile_data)
-                    if inferred and groups.get(inferred) in AUTO_SWITCH_GROUP_TYPES and not normalized_mapping:
-                        errors.append(
-                            f"apply without target would infer auto-switch group {inferred!r}; pass an explicit safe target"
-                        )
-                    elif inferred and groups.get(inferred) in AUTO_SWITCH_GROUP_TYPES:
-                        unmapped = sorted(services - set(normalized_mapping)) if services else []
-                        if unmapped:
-                            errors.append(
-                                f"unmapped services would inherit auto-switch egress {inferred!r}: {', '.join(unmapped)}; pass an explicit safe target or map every service"
+                    if inferred and groups.get(inferred) in AUTO_SWITCH_GROUP_TYPES:
+                        unmapped = (
+                            _target_affected_services(
+                                profile_data, meta, services, set(normalized_mapping)
                             )
+                            if services
+                            else []
+                        )
+                        decision = (
+                            strongest_auto_switch_decision(egress_policies, unmapped)
+                            if unmapped
+                            else "allow"
+                        )
+                        if not normalized_mapping:
+                            message = (
+                                f"apply without target would infer auto-switch group {inferred!r}; "
+                                f"strongest affected service policy is {decision}"
+                            )
+                        elif unmapped:
+                            message = (
+                                f"unmapped services would inherit auto-switch egress {inferred!r}: "
+                                f"{', '.join(unmapped)}; strongest affected service policy is {decision}"
+                            )
+                        else:
+                            message = ""
+                        if message and decision == "forbid":
+                            errors.append(message + "; pass an explicit safe target or map affected services")
+                        elif message and decision == "warn":
+                            warnings.append(message)
                 verify_runtime = raw_action.get("verify_runtime", True)
                 if not isinstance(verify_runtime, bool):
                     errors.append("apply.verify_runtime must be boolean")
@@ -396,6 +584,10 @@ def validate_plan(
         "build_meta": {
             "path": display_path(str(meta_file)),
             "services": sorted(services),
+            "egress_policies": {
+                service: egress_policy_for(egress_policies, service)
+                for service in sorted(services)
+            },
         },
     }
     return redact_agent_value(_sanitize_agent_payload(report)), normalized

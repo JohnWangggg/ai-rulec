@@ -39,12 +39,16 @@ ai-rulec agent-context --latest --include-learned-domains
     "prefix": "AI",
     "egress": {"type": "group", "name": "手动选择", "group_type": "select", "auto_switch": false},
     "fallbacks": [{"type": "builtin", "name": "DIRECT"}],
-    "auto_switch_risk": false
+    "egress_policy": {"stability": "required"},
+    "auto_switch_risk": false,
+    "egress_policy_violation": false
   }
 }
 ```
 
 如果 egress 是具体订阅节点，输出只会是 `{"type":"proxy-node","redacted":true}`，不会暴露节点名。`available_egress_groups` 只列客户端组及其类型，不列节点清单。
+
+`egress_policy` 来自服务目录编译结果：`required` 表示默认的稳定性硬要求，`preferred` 表示倾向固定出口，`optional` 表示明确允许自动切换。`auto_switch_risk` 是事实层面信号：当前直接 egress/fallback 是否引用自动切换组；`egress_policy_violation` 是策略判断：该引用是否与服务策略冲突。因此 optional 服务可能同时是 `auto_switch_risk: true` 与 `egress_policy_violation: false`。`build.meta.egress_policies` 同时给出本次 build 编译出的完整服务策略表。agent 应该用这些字段选择 `agent-plan` 的 mapping/target，而不是重新发明一套硬编码规则。
 
 ## 脱敏边界
 
@@ -56,6 +60,7 @@ ai-rulec agent-context --latest --include-learned-domains
 - 不输出完整 `processPath`
 - 不输出 runtime probe URL 或 backup 文件路径
 - learned domain 属于用户流量元数据，默认只给计数和服务归因；明确 `--include-learned-domains` 才输出域名与进程 basename
+- `egress_policy.notes` 是服务目录作者写入的单行说明；它会原样进入上下文，目录中不应写节点名、账号、内网地址或凭证
 - proxy URL 中如含 userinfo，输出前会脱敏
 
 仍然可能包含的本地操作信息：profile 文件名、客户端策略组名、服务归属、计数、warning/error 文本、AI CLI 代理行为知识库。不要把输出原样转发给不可信第三方。

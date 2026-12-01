@@ -3,6 +3,9 @@ display_name: 开发者出口
 services:
   github:
     display_name: GitHub
+    egress_policy:
+      stability: required
+      notes: Account, Git and SSH sessions should not change exit IP mid-operation.
     aliases: [github, gh]
     known_domains:
       - github.com
@@ -24,6 +27,9 @@ services:
 
   gitlab:
     display_name: GitLab
+    egress_policy:
+      stability: required
+      notes: Account, Git and SSH sessions should not change exit IP mid-operation.
     aliases: [gitlab, glab]
     known_domains:
       - gitlab.com
@@ -39,6 +45,9 @@ services:
 
   npm:
     display_name: npm
+    egress_policy:
+      stability: preferred
+      notes: Registry failover is acceptable, but publish/auth sessions prefer one stable exit.
     aliases: [npm, node]
     known_domains:
       - registry.npmjs.org
@@ -53,6 +62,9 @@ services:
 
   pypi:
     display_name: PyPI
+    egress_policy:
+      stability: preferred
+      notes: Registry failover is acceptable, but publish/auth sessions prefer one stable exit.
     aliases: [pypi, pip]
     known_domains:
       - pypi.org
@@ -66,6 +78,9 @@ services:
 
   docker:
     display_name: Docker Hub
+    egress_policy:
+      stability: optional
+      notes: Large image pulls may fail over across exits when availability matters more than IP stability.
     aliases: [docker, dockerhub]
     known_domains:
       - registry-1.docker.io
@@ -81,6 +96,9 @@ services:
 
   huggingface:
     display_name: Hugging Face
+    egress_policy:
+      stability: optional
+      notes: Large model downloads may fail over across exits when availability matters more than IP stability.
     aliases: [huggingface, hf]
     known_domains:
       - huggingface.co
@@ -95,6 +113,9 @@ services:
 
   crates:
     display_name: crates.io / Rust
+    egress_policy:
+      stability: preferred
+      notes: Registry failover is acceptable, but publish/auth sessions prefer one stable exit.
     aliases: [crates, cargo, rust, rustup]
     known_domains:
       - crates.io
@@ -116,6 +137,9 @@ services:
 
   maven:
     display_name: Maven Central
+    egress_policy:
+      stability: preferred
+      notes: Repository failover is acceptable, but publish/auth sessions prefer one stable exit.
     aliases: [maven, mvn, gradle]
     known_domains:
       - repo.maven.apache.org
@@ -129,6 +153,9 @@ services:
 
   goproxy:
     display_name: Go Module Proxy
+    egress_policy:
+      stability: preferred
+      notes: Module proxy failover is acceptable, but stable exits reduce mirror and checksum surprises.
     aliases: [goproxy, go, golang]
     known_domains:
       - proxy.golang.org
@@ -143,6 +170,9 @@ services:
 
   nuget:
     display_name: NuGet
+    egress_policy:
+      stability: preferred
+      notes: Registry failover is acceptable, but publish/auth sessions prefer one stable exit.
     aliases: [nuget, dotnet]
     known_domains:
       - nuget.org
@@ -156,6 +186,9 @@ services:
 
   rubygems:
     display_name: RubyGems
+    egress_policy:
+      stability: preferred
+      notes: Registry failover is acceptable, but publish/auth sessions prefer one stable exit.
     aliases: [rubygems, gem, bundler, ruby]
     known_domains:
       - rubygems.org
@@ -168,6 +201,9 @@ services:
 
   homebrew:
     display_name: Homebrew
+    egress_policy:
+      stability: preferred
+      notes: Package downloads may fail over, but stable exits reduce mirror and checksum surprises.
     aliases: [homebrew, brew]
     known_domains:
       - formulae.brew.sh

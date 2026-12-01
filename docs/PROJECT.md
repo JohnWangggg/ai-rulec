@@ -44,6 +44,7 @@
 | 规则正确就认为可用 | probe + agent health + 出口推断 + apply 前后运行时回归证据 |
 | 订阅刷新后人工修 | 检测 profile 重写并自动重放 |
 | 本地 AI 自己翻原始配置/执行 shell | 提供脱敏 agent-context，再用 agent-plan 校验并受控执行 |
+| “AI 服务一律不能自动切换”的硬编码启发式 | 服务级 egress policy：required/preferred/optional 统一驱动 verify/apply/status/agent-plan |
 
 ## 阶段
 

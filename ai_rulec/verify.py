@@ -8,6 +8,11 @@ from typing import Any
 import yaml
 
 from . import defaults, platforms
+from .egress import (
+    egress_policies_from_coverage,
+    egress_policies_from_meta,
+    egress_policy_for,
+)
 from .formats import SURGE_PREFIXES
 from .packs import load_registry
 from .paths import mihomo_binary
@@ -60,12 +65,20 @@ def _is_pack_group(name: str, prefixes: tuple[str, ...]) -> bool:
     )
 
 
+def _service_from_pack_group(name: str, prefixes: tuple[str, ...]) -> str | None:
+    for prefix in prefixes:
+        if name.startswith(f"{prefix}-"):
+            return name[len(prefix) + 1 :]
+    return None
+
+
 def _check_mihomo_group_types(
     document: Any,
     source: str,
     warnings: list[str],
     findings: list[str],
     prefixes: tuple[str, ...],
+    egress_policies: dict[str, Any] | None = None,
 ) -> None:
     if not isinstance(document, dict):
         return
@@ -74,14 +87,20 @@ def _check_mihomo_group_types(
             continue
         name = str(group.get("name", ""))
         group_type = str(group.get("type", ""))
-        if _is_pack_group(name, prefixes) and group_type in MIHOMO_AUTO_SWITCH_TYPES:
-            findings.append(f"{source}:{name}")
-            warnings.append(
-                f"{source}: proxy-group {name} is type {group_type}: "
-                "auto-switching groups can change the exit IP mid-session, "
-                "breaking AI/Dev streaming responses and tripping service "
-                "risk control; pin a node manually with type select instead"
-            )
+        if not (_is_pack_group(name, prefixes) and group_type in MIHOMO_AUTO_SWITCH_TYPES):
+            continue
+        service = _service_from_pack_group(name, prefixes)
+        policy = egress_policy_for(egress_policies, service)
+        if policy.get("stability") == "optional":
+            continue
+        findings.append(f"{source}:{name}")
+        warnings.append(
+            f"{source}: proxy-group {name} is type {group_type} "
+            f"(egress stability {policy.get('stability')}): "
+            "auto-switching groups can change the exit IP mid-session, "
+            "breaking long-lived responses and tripping service "
+            "risk control; pin a node manually with type select instead"
+        )
 
 
 def _check_singbox_outbound_types(
@@ -89,6 +108,7 @@ def _check_singbox_outbound_types(
     warnings: list[str],
     findings: list[str],
     prefixes: tuple[str, ...],
+    egress_policies: dict[str, Any] | None = None,
 ) -> None:
     if not isinstance(document, dict):
         return
@@ -97,14 +117,20 @@ def _check_singbox_outbound_types(
             continue
         tag = str(outbound.get("tag", ""))
         outbound_type = str(outbound.get("type", ""))
-        if _is_pack_group(tag, prefixes) and outbound_type in SINGBOX_AUTO_SWITCH_TYPES:
-            findings.append(f"singbox/config.json:{tag}")
-            warnings.append(
-                f"singbox/config.json: outbound {tag} is type urltest: "
-                "auto-switching outbounds can change the exit IP mid-session, "
-                "breaking AI/Dev streaming responses and tripping service "
-                "risk control; pin a node manually with type selector instead"
-            )
+        if not (_is_pack_group(tag, prefixes) and outbound_type in SINGBOX_AUTO_SWITCH_TYPES):
+            continue
+        service = _service_from_pack_group(tag, prefixes)
+        policy = egress_policy_for(egress_policies, service)
+        if policy.get("stability") == "optional":
+            continue
+        findings.append(f"singbox/config.json:{tag}")
+        warnings.append(
+            f"singbox/config.json: outbound {tag} is type urltest "
+            f"(egress stability {policy.get('stability')}): "
+            "auto-switching outbounds can change the exit IP mid-session, "
+            "breaking long-lived responses and tripping service "
+            "risk control; pin a node manually with type selector instead"
+        )
 
 
 def _load_yaml(path: str) -> Any:
@@ -130,6 +156,7 @@ def _verify_singbox(
     errors: list[str],
     warnings: list[str],
     checks: dict[str, Any],
+    egress_policies: dict[str, Any] | None = None,
 ) -> None:
     rules_dir = os.path.join(outdir, "singbox", "AI-Rules")
     config_path = os.path.join(outdir, "singbox", "config.json")
@@ -172,7 +199,7 @@ def _verify_singbox(
         config_doc = None
     if config_doc is not None:
         _check_singbox_outbound_types(
-            config_doc, warnings, findings, _pack_prefixes()
+            config_doc, warnings, findings, _pack_prefixes(), egress_policies
         )
     binary = platforms.which_exe("sing-box")
     if not binary:
@@ -458,8 +485,9 @@ def verify_outputs(
     config_path = os.path.abspath(os.path.join(outdir, "mihomo-config.yaml"))
     formats = _lock_formats(outdir)
     checks["formats"] = formats
+    coverage_policies = egress_policies_from_coverage(coverage)
     if "sing-box" in formats:
-        _verify_singbox(outdir, errors, warnings, checks)
+        _verify_singbox(outdir, errors, warnings, checks, coverage_policies)
     if "surge" in formats:
         _verify_surge(outdir, errors, checks)
     if "tower" in formats:
@@ -489,10 +517,20 @@ def verify_outputs(
             errors.append(f"mihomo-config.yaml: {exc}")
 
     prefixes = _pack_prefixes()
+    meta_policies = (
+        egress_policies_from_meta(meta, strict=False) if isinstance(meta, dict) else {}
+    )
+    egress_policies = meta_policies or coverage_policies
+    checks["egress_policies"] = {
+        service: policy.get("stability")
+        for service, policy in sorted(egress_policies.items())
+    }
     findings = checks.setdefault("dangerous_exit_groups", [])
-    _check_mihomo_group_types(meta, "mihomo-meta.yaml", warnings, findings, prefixes)
     _check_mihomo_group_types(
-        config_doc, "mihomo-config.yaml", warnings, findings, prefixes
+        meta, "mihomo-meta.yaml", warnings, findings, prefixes, egress_policies
+    )
+    _check_mihomo_group_types(
+        config_doc, "mihomo-config.yaml", warnings, findings, prefixes, egress_policies
     )
 
     providers = meta.get("rule-providers", {}) if isinstance(meta, dict) else {}

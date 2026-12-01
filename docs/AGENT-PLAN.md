@@ -44,7 +44,7 @@ ai-rulec agent-plan execute plan.json --latest --yes
 允许字段：`type`、`mapping`、`target`、`verify_runtime`、`auto_rollback`。
 
 - `mapping` 是 `service -> egress group`；service 必须存在于当前 `mihomo-meta.yaml` 对应的 build 中，并且必须小写。
-- `target` 可给未出现在 `mapping` 中的服务一个默认出口；`mapping` 优先。为了保留人的手工选择，已经存在且被人工改过的生成组在 re-apply 时可能继续保留原 egress，只有显式 `mapping` 才保证覆盖该服务。
+- `target` 只给「未出现在 `mapping` 中、且生成组尚不存在或仍是旧 `DIRECT`/空配置」的服务一个默认出口；`mapping` 优先。为了保留人的手工选择，已经存在且有非 `DIRECT` egress 的生成组在 re-apply 时继续保留原 egress，只有显式 `mapping` 才保证覆盖该服务。
 - `mapping` 与 `target` 至少要有一个。
 - `verify_runtime` 默认且必须为 `true`：真实执行时按 verified apply 做改动前后 canary 对比；显式传 `false` 会被拒绝。如果 operator 明确接受未验证变更，可以人工直接使用 `apply`；agent-plan 不提供这条绕过路径。真实执行还要求本机 `mihomo` 校验二进制可用；缺失时在 probing/backup/mutation 之前直接失败。
 - `auto_rollback` 默认 `true`：出现 regression 时优先恢复本次刚创建的备份。
@@ -55,10 +55,11 @@ egress 校验故意收窄：
 - 允许目标 profile 中存在的 `select` 组，或内建 `DIRECT`。
 - 拒绝不存在的组。
 - 拒绝具体订阅节点；AI 应选择一个人工/客户端维护的 `select` 组，而不是把节点名写进计划。
-- 拒绝 `url-test` / `fallback` / `load-balance` 组，因为它们可能在长会话中途改变出口 IP。
+- 对 `url-test` / `fallback` / `load-balance` 组读取服务的 `egress_policy.stability`：`required` 拒绝，`preferred` warning 后允许，`optional` 允许；缺省策略是 `required`。
 - 拒绝 ai-rulec 生成组保留前缀（如 `AI`、`AI-openai`），避免自引用或接管生成层。
 - 拒绝包含 shell-like/control token 的 service 或 egress 字符串；plan 的任何字段都不会被拼进 shell 执行。
-- 如果未显式传 `target` 且会让 ai-rulec 自动推断到自动切换组，校验失败；mapping 只覆盖部分服务时，未覆盖服务也不允许隐式继承这个自动切换推断，必须显式传安全 `target` 或覆盖所有服务。
+- 如果未显式传 `target` 且会让 ai-rulec 自动推断到自动切换组，按所有实际受影响服务中最严格的策略判断：任一 `required` 受影响则校验失败，只有 `preferred` 则 warning，全部 `optional` 才允许。这里的「实际受影响」不含已经保留非 `DIRECT` 出口的既有生成组。显式 `target` 同样只作用于未 mapping 且会真正继承 target 的服务；因此可以把 required 服务逐项 pin 到手动组，同时让 optional 下载类服务继承自动切换 target。
+- 对本次 plan 不改写、但既有生成组已经保留的自动切换出口，校验会按服务策略给出 warning 而不是硬失败：它能提醒 agent 不要把「plan 合法」误读成「profile 完全没有出口风险」，又不会因为无关局部变更强制要求一次修完整份 profile。
 - 校验只看目标组本身的类型；如果一个 `select` 组内部又嵌套自动切换组，v1 仍无法静态证明最终出口不会漂移。
 
 ### `doctor`
@@ -94,5 +95,6 @@ egress 校验故意收窄：
 - 不修改 `services.yaml` / catalog，也不自动采纳 learned domains。
 - 不创建、删除或重命名客户端策略组。
 - 不允许一张 plan 串多个 mutation；失败事务语义先保持简单。
+- 不建模或验证“住宅 IP / 支付出口 / 地区风控”这类当前无法本地证明的属性；egress policy v1 只判断中途换出口 IP 的稳定性要求。
 - 不承诺恢复客户端外部状态；rollback 只恢复 ai-rulec 写入的 profile/rules 备份。
 - 不做账号安全证明；runtime regression 只是小样本网络回归证据。

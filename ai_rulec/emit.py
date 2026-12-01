@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from .egress import EGRESS_POLICY_KEY, egress_policy_for
 from .jsformat import flclash_override
 from .formats import (
     dump_singbox,
@@ -377,9 +378,17 @@ def emit_all(
         ]
         proxy_groups = service_groups + parent_groups
 
+        egress_policies = {
+            service: egress_policy_for(
+                {service: (coverage.get("services", {}).get(service) or {}).get("egress_policy")},
+                service,
+            )
+            for service in service_names
+        }
         meta = {
             "mode": "rule",
             "log-level": "info",
+            EGRESS_POLICY_KEY: egress_policies,
             "rule-providers": provider_entries,
             "proxy-groups": proxy_groups,
             "rules": rule_lines + ["MATCH,DIRECT"],

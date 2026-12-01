@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 
 from . import learn, paths
+from .egress import load_egress_policies
 from .profile import discover_profiles, pick_profile
 from .runtime_check import HISTORY_FILE
 from .status import profile_status
@@ -78,7 +79,10 @@ def _state() -> dict[str, object]:
     if profile is None:
         return {"ok": False, "error": "no profile discovered"}
     try:
-        report = profile_status(profile)
+        report = profile_status(
+            profile,
+            egress_policies=load_egress_policies(paths.resolve_meta(None)),
+        )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return {"ok": False, "error": str(exc), "profile": profile}
     info = report.get("profile_info") or {}

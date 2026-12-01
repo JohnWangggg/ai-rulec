@@ -89,6 +89,10 @@ def make_layout(root: Path) -> tuple[Path, Path, Path]:
     write_yaml(
         out / "mihomo-meta.yaml",
         {
+            "x-ai-rulec-egress-policies": {
+                "openai": {"stability": "required"},
+                "copilot": {"stability": "required"},
+            },
             "rule-providers": {"openai": {"type": "file", "path": "./AI-Rules/openai.yaml"}},
             "proxy-groups": [{"name": "AI-openai", "type": "select", "proxies": ["DIRECT"]}],
             "rules": ["RULE-SET,openai,AI-openai"],
@@ -112,6 +116,13 @@ class AgentContextTests(unittest.TestCase):
             self.assertEqual(services["copilot"]["egress"]["name"], "自动选择")
             self.assertTrue(services["copilot"]["egress"]["auto_switch"])
             self.assertTrue(services["copilot"]["auto_switch_risk"])
+            self.assertEqual(services["openai"]["egress_policy"]["stability"], "required")
+            self.assertFalse(services["openai"]["egress_policy_violation"])
+            self.assertTrue(services["copilot"]["egress_policy_violation"])
+            self.assertEqual(
+                context["build"]["meta"]["egress_policies"]["openai"]["stability"],
+                "required",
+            )
 
             rendered = json.dumps(context, ensure_ascii=False)
             self.assertNotIn("Secret Node", rendered)
@@ -119,6 +130,20 @@ class AgentContextTests(unittest.TestCase):
             available = context["profile"]["available_egress_groups"]
             self.assertIn({"name": "自动选择", "type": "url-test", "auto_switch": True}, available)
             self.assertNotIn("AI-openai", [item["name"] for item in available])
+
+    def test_optional_policy_keeps_raw_auto_switch_fact_but_clears_violation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, out, meta = make_layout(root)
+            data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            data["x-ai-rulec-egress-policies"]["copilot"] = {"stability": "optional"}
+            write_yaml(meta, data)
+            context = build_agent_context(profile, out=out, meta=meta)
+            copilot = context["profile"]["services"]["copilot"]
+            self.assertTrue(copilot["egress"]["auto_switch"])
+            self.assertTrue(copilot["auto_switch_risk"])
+            self.assertFalse(copilot["egress_policy_violation"])
+            self.assertEqual(copilot["egress_policy"]["stability"], "optional")
 
     def test_builtin_generated_groups_are_still_mapped_when_rules_are_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

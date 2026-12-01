@@ -139,6 +139,115 @@ class AgentPlanValidationTests(unittest.TestCase):
             self.assertTrue(report["valid"], report["errors"])
             self.assertEqual(action["target"], "手动选择")
 
+    def test_preserved_existing_group_does_not_inherit_inferred_auto_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_text(meta.parent / "AI-Rules" / "anthropic.yaml", "payload:\n  - DOMAIN-SUFFIX,anthropic.example\n")
+            data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            data["rule-providers"]["anthropic"] = {
+                "type": "file",
+                "behavior": "classical",
+                "format": "yaml",
+                "path": "./AI-Rules/anthropic.yaml",
+            }
+            data["proxy-groups"].append({"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]})
+            data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(meta, data)
+
+            profile_data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            profile_data["proxy-groups"].append(
+                {"name": "AI-anthropic", "type": "select", "proxies": ["手动选择", "DIRECT"]}
+            )
+            profile_data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(profile, profile_data)
+
+            report, action = self.validate(apply_plan(), profile, meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertEqual(action["mapping"], {"openai": "手动选择"})
+
+    def test_direct_only_existing_group_still_inherits_inferred_auto_switch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_text(meta.parent / "AI-Rules" / "anthropic.yaml", "payload:\n  - DOMAIN-SUFFIX,anthropic.example\n")
+            data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            data["rule-providers"]["anthropic"] = {
+                "type": "file",
+                "behavior": "classical",
+                "format": "yaml",
+                "path": "./AI-Rules/anthropic.yaml",
+            }
+            data["proxy-groups"].append({"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]})
+            data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(meta, data)
+
+            profile_data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            profile_data["proxy-groups"].append(
+                {"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]}
+            )
+            profile_data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(profile, profile_data)
+
+            report, action = self.validate(apply_plan(), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            self.assertTrue(any("unmapped services would inherit" in error for error in report["errors"]))
+
+    def test_preserved_auto_switch_group_warns_without_blocking_unrelated_change(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_text(meta.parent / "AI-Rules" / "anthropic.yaml", "payload:\n  - DOMAIN-SUFFIX,anthropic.example\n")
+            data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            data["rule-providers"]["anthropic"] = {
+                "type": "file",
+                "behavior": "classical",
+                "format": "yaml",
+                "path": "./AI-Rules/anthropic.yaml",
+            }
+            data["proxy-groups"].append({"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]})
+            data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(meta, data)
+
+            profile_data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            profile_data["proxy-groups"].append(
+                {"name": "AI-anthropic", "type": "select", "proxies": ["自动选择", "DIRECT"]}
+            )
+            profile_data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            write_yaml(profile, profile_data)
+
+            report, action = self.validate(apply_plan(), profile, meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertIsNotNone(action)
+            self.assertTrue(any("preserves" in warning and "anthropic" in warning for warning in report["warnings"]))
+
+    def test_hyphenated_pack_prefix_preserves_existing_group(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            write_text(meta.parent / "AI-Rules" / "anthropic.yaml", "payload:\n  - DOMAIN-SUFFIX,anthropic.example\n")
+            data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            data["rule-providers"]["anthropic"] = {
+                "type": "file",
+                "behavior": "classical",
+                "format": "yaml",
+                "path": "./AI-Rules/anthropic.yaml",
+            }
+            data["proxy-groups"].append({"name": "AI-anthropic", "type": "select", "proxies": ["DIRECT"]})
+            data["rules"].insert(0, "RULE-SET,anthropic,AI-anthropic")
+            for group in data["proxy-groups"]:
+                group["name"] = group["name"].replace("AI-", "EDGE-X-", 1)
+            data["rules"] = [rule.replace("AI-", "EDGE-X-", 1) for rule in data["rules"]]
+            write_yaml(meta, data)
+
+            profile_data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            profile_data["proxy-groups"].append(
+                {"name": "EDGE-X-anthropic", "type": "select", "proxies": ["手动选择", "DIRECT"]}
+            )
+            profile_data["rules"].insert(0, "RULE-SET,anthropic,EDGE-X-anthropic")
+            write_yaml(profile, profile_data)
+
+            report, action = self.validate(apply_plan(), profile, meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertIsNotNone(action)
+
     def test_rejects_generated_prefix_even_before_rules_exist(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             profile, meta = make_layout(Path(tmp))

@@ -283,10 +283,15 @@ class EgressTests(unittest.TestCase):
         )
         groups = {group["name"]: group for group in merged["proxy-groups"]}
         self.assertEqual(groups["AI-openai"]["proxies"], ["自动选择", "DIRECT"])
+        self.assertEqual(len(report["dangerous_exit_targets"]), 1)
+        finding = report["dangerous_exit_targets"][0]
         self.assertEqual(
-            report["dangerous_exit_targets"],
-            [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+            {key: finding[key] for key in ("group", "target", "type")},
+            {"group": "AI-openai", "target": "自动选择", "type": "url-test"},
         )
+        self.assertEqual(finding["service"], "openai")
+        self.assertEqual(finding["stability"], "required")
+        self.assertEqual(finding["enforcement"], "forbid")
         self.assertTrue(
             any("auto-switching" in warning for warning in report["warnings"]),
             report["warnings"],
@@ -306,10 +311,13 @@ class EgressTests(unittest.TestCase):
             {"name": "EDGE-openai", "type": "select", "proxies": ["自动选择", "DIRECT"]},
         ]
         profile["rules"] = ["RULE-SET,openai,EDGE-openai", "MATCH,DIRECT"]
+        findings = find_profile_auto_switch_exit_targets(profile)
+        self.assertEqual(len(findings), 1)
         self.assertEqual(
-            find_profile_auto_switch_exit_targets(profile),
-            [{"group": "EDGE-openai", "target": "自动选择", "type": "load-balance"}],
+            {key: findings[0][key] for key in ("group", "target", "type")},
+            {"group": "EDGE-openai", "target": "自动选择", "type": "load-balance"},
         )
+        self.assertEqual(findings[0]["service"], "openai")
 
     def test_existing_profile_scanner_detects_domain_stage_rule(self) -> None:
         profile = base_config()
@@ -321,10 +329,13 @@ class EgressTests(unittest.TestCase):
             "RULE-SET,openai-domain,AI-openai",
             "MATCH,DIRECT",
         ]
+        findings = find_profile_auto_switch_exit_targets(profile)
+        self.assertEqual(len(findings), 1)
         self.assertEqual(
-            find_profile_auto_switch_exit_targets(profile),
-            [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+            {key: findings[0][key] for key in ("group", "target", "type")},
+            {"group": "AI-openai", "target": "自动选择", "type": "url-test"},
         )
+        self.assertEqual(findings[0]["service"], "openai")
 
     def test_existing_profile_scanner_ignores_unrelated_ruleset_groups(self) -> None:
         profile = base_config()
@@ -827,10 +838,13 @@ class WatchTests(unittest.TestCase):
                 state_path=str(home / "watch.json"),
             )
             self.assertEqual(result["action"], "reapplied", result)
+            self.assertEqual(len(result["dangerous_exit_targets"]), 1)
+            finding = result["dangerous_exit_targets"][0]
             self.assertEqual(
-                result["dangerous_exit_targets"],
-                [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+                {key: finding[key] for key in ("group", "target", "type")},
+                {"group": "AI-openai", "target": "自动选择", "type": "url-test"},
             )
+            self.assertEqual(finding["service"], "openai")
             self.assertTrue(
                 any("auto-switching" in warning for warning in result["warnings"]),
                 result["warnings"],

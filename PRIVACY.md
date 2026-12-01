@@ -33,7 +33,7 @@ ai-rulec 是本地优先工具，不做账号体系，不收集遥测。
 
 日志可能包含本机路径、域名、状态码和错误文本；默认不记录 API key、Cookie、订阅 URL。分享日志前仍建议脱敏。
 
-`agent-context` 本身不写文件，但会把脱敏后的本地控制平面状态打印到 stdout；调用它的 AI harness/终端可能自行记录。输出会折叠 home 路径，并排除 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 与 backup 路径；learned domains 默认隐藏，只有显式 `--include-learned-domains` 才输出。它仍可能包含 profile 文件名、策略组名、服务归属、计数和 warning/error 文本，不要把输出原样转发给不可信第三方。
+`agent-context` 本身不写文件，但会把脱敏后的本地控制平面状态打印到 stdout；调用它的 AI harness/终端可能自行记录。输出会折叠 home 路径，并排除 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 与 backup 路径；learned domains 默认隐藏，只有显式 `--include-learned-domains` 才输出。它仍可能包含 profile 文件名、策略组名、服务归属、计数、warning/error 文本，以及服务目录作者写入的 `egress_policy.notes`；不要在 notes 中放节点名、账号、内网地址或凭证，也不要把输出原样转发给不可信第三方。
 
 `agent-plan validate` 只读 plan/profile/build meta，不写文件。`agent-plan execute` 的真实 apply/rollback/doctor 会执行对应本地 mutation；其 stdout 是面向 agent 的摘要，不输出 backup 文件路径、精确 rollback shell 或 probe URL，但可能包含 profile 路径、服务名和策略组名。verified apply 部分仍会把脱敏 probe 结果写入本机 `runtime-history.jsonl`，并标记 `source: agent-plan`；每次成功解析的 execute 调用还会向本机 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary/action/mode 与结果摘要。
 

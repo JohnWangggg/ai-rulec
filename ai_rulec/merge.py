@@ -4,6 +4,12 @@ import copy
 import os
 from typing import Any
 
+from .egress import (
+    auto_switch_decision,
+    egress_policies_from_meta,
+    egress_policy_for,
+)
+
 
 BUILTIN_TARGETS = {"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE"}
 AUTO_SWITCH_GROUP_TYPES = {"url-test", "fallback", "load-balance"}
@@ -96,16 +102,11 @@ def _is_generated_rule(rule: str, prefixes: set[str]) -> bool:
 
 def _meta_prefixes(meta: dict[str, Any]) -> set[str]:
     """Group prefixes declared by a generated meta file (AI, DEV, ...)."""
-    prefixes: set[str] = set()
-    for group in meta.get("proxy-groups") or []:
-        if not isinstance(group, dict):
-            continue
-        name = str(group.get("name", ""))
-        if "-" in name:
-            prefix = name.split("-", 1)[0]
-            if prefix:
-                prefixes.add(prefix)
-    return prefixes
+    return {
+        prefix
+        for _group, prefix in _meta_rule_service_groups(meta).values()
+        if prefix
+    }
 
 
 def meta_prefixes(meta: dict[str, Any]) -> set[str]:
@@ -113,9 +114,42 @@ def meta_prefixes(meta: dict[str, Any]) -> set[str]:
     return _meta_prefixes(meta)
 
 
+def _meta_rule_service_groups(meta: dict[str, Any]) -> dict[str, tuple[str, str]]:
+    """Map service -> (generated group name, pack prefix) from meta rules.
+
+    Deriving ownership from RULE-SET lines avoids guessing where a hyphenated
+    pack prefix ends and cannot mistake a parent group for a service group.
+    """
+    group_names = {
+        str(group.get("name"))
+        for group in (meta.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    }
+    result: dict[str, tuple[str, str]] = {}
+    for rule in meta.get("rules") or []:
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) != 3 or parts[0].upper() != "RULE-SET":
+            continue
+        provider, target = parts[1], parts[2]
+        service = provider[:-7] if provider.endswith("-domain") else provider
+        suffix = f"-{service}"
+        if target in group_names and target.endswith(suffix) and len(target) > len(suffix):
+            result.setdefault(service, (target, target[: -len(suffix)]))
+    return result
+
+
+def _service_from_generated_group(name: str) -> str | None:
+    if "-" not in name:
+        return None
+    _prefix, service = name.split("-", 1)
+    return service or None
+
+
 def _auto_switch_exit_targets(
     service_groups: list[dict[str, Any]],
     base_groups: dict[str, dict[str, Any]],
+    egress_policies: dict[str, Any] | None = None,
+    group_services: dict[str, str] | None = None,
 ) -> list[dict[str, str]]:
     """Direct references from generated groups to client-side auto-switching groups.
 
@@ -129,6 +163,11 @@ def _auto_switch_exit_targets(
     seen: set[tuple[str, str]] = set()
     for group in service_groups:
         group_name = str(group.get("name") or "")
+        service = (group_services or {}).get(group_name) or _service_from_generated_group(group_name)
+        policy = egress_policy_for(egress_policies, service)
+        decision = auto_switch_decision(policy)
+        if decision == "allow":
+            continue
         for proxy in group.get("proxies") or []:
             target = str(proxy)
             target_group = base_groups.get(target)
@@ -141,24 +180,39 @@ def _auto_switch_exit_targets(
             if key in seen:
                 continue
             seen.add(key)
-            findings.append(
-                {"group": group_name, "target": target, "type": target_type}
-            )
+            finding = {
+                "group": group_name,
+                "target": target,
+                "type": target_type,
+                "service": service or "",
+                "stability": str(policy.get("stability") or "required"),
+                "enforcement": decision,
+            }
+            if policy.get("notes"):
+                finding["notes"] = str(policy["notes"])
+            findings.append(finding)
     return findings
 
 
 def auto_switch_exit_warning(item: dict[str, str]) -> str:
     """Human warning shared by apply/watch/status for one risky egress hop."""
+    stability = item.get("stability") or "required"
+    requirement = (
+        "requires a stable egress"
+        if stability == "required"
+        else "prefers a stable egress"
+    )
     return (
-        f"{item['group']} can route through {item['target']}, a {item['type']} "
-        "proxy-group: auto-switching can change the exit IP mid-session, "
-        "breaking AI/Dev streaming responses and tripping service risk control; "
+        f"{item['group']} {requirement} but can route through {item['target']}, "
+        f"a {item['type']} proxy-group: auto-switching can change the exit IP mid-session, "
+        "breaking long-lived responses and tripping service risk control; "
         "map the service to a select group or pin a node instead"
     )
 
 
 def find_profile_auto_switch_exit_targets(
     data: dict[str, Any],
+    egress_policies: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Find generated service groups in an existing profile that reference
     client-side auto-switching groups.
@@ -178,6 +232,7 @@ def find_profile_auto_switch_exit_targets(
     ]
     by_name = {str(group["name"]): group for group in groups}
     service_groups: list[dict[str, Any]] = []
+    group_services: dict[str, str] = {}
     seen: set[str] = set()
     for rule in data.get("rules") or []:
         parts = [part.strip() for part in str(rule).split(",")]
@@ -195,12 +250,13 @@ def find_profile_auto_switch_exit_targets(
         if group is None:
             continue
         seen.add(target)
+        group_services[target] = service
         service_groups.append(group)
     if not service_groups:
         for name, group in by_name.items():
             if name.startswith(("AI-", "DEV-")):
                 service_groups.append(group)
-    return _auto_switch_exit_targets(service_groups, by_name)
+    return _auto_switch_exit_targets(service_groups, by_name, egress_policies, group_services)
 
 
 def merge_profile(
@@ -299,19 +355,25 @@ def merge_profile(
     }
 
     service_groups: list[dict[str, Any]] = []
+    service_group_services: dict[str, str] = {}
     service_names: list[str] = []
     replaced_groups: list[str] = []
     service_prefix: dict[str, str] = {}
+    meta_service_groups = _meta_rule_service_groups(meta)
+    group_service_prefix = {
+        group: (service, prefix)
+        for service, (group, prefix) in meta_service_groups.items()
+    }
     for group in meta_groups:
         if not isinstance(group, dict):
             raise ValueError("meta proxy-group entries must be mappings")
         name = str(group.get("name", ""))
-        if "-" not in name:
+        parsed = group_service_prefix.get(name)
+        if parsed is None:
             continue
-        prefix, service = name.split("-", 1)
-        if not prefix or not service:
-            continue
+        service, prefix = parsed
         service_names.append(service)
+        service_group_services[name] = service
         service_prefix[service] = prefix
         existing = existing_groups.get(name)
         if existing is not None:
@@ -358,7 +420,8 @@ def merge_profile(
     prefixes: dict[str, list[str]] = {}
     for group in service_groups:
         name = str(group["name"])
-        prefix = service_prefix.get(name.split("-", 1)[1], name.split("-", 1)[0])
+        service = service_group_services.get(name, "")
+        prefix = service_prefix.get(service, name.split("-", 1)[0])
         prefixes.setdefault(prefix, []).append(name)
     parents: list[dict[str, Any]] = []
     for prefix, children in prefixes.items():
@@ -438,7 +501,12 @@ def merge_profile(
     merged["rules"] = rules
 
     provider_replaced = len(collisions)
-    dangerous_targets = _auto_switch_exit_targets(service_groups, existing_groups)
+    dangerous_targets = _auto_switch_exit_targets(
+        service_groups,
+        existing_groups,
+        egress_policies_from_meta(meta, strict=True),
+        service_group_services,
+    )
     warnings = [auto_switch_exit_warning(item) for item in dangerous_targets]
     report = {
         "target": target,

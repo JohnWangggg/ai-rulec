@@ -17,6 +17,7 @@ from . import service as service_backend
 from .agent_context import build_agent_context
 from .agent_plan import execute_plan, load_plan, validate_plan
 from .catalog import build_catalog
+from .egress import load_egress_policies
 from .emit import emit_all
 from .consistency import audit_consistency, load_services
 from .health import (
@@ -1278,6 +1279,7 @@ def _status(args: argparse.Namespace) -> int:
             check_agents_run=args.health,
             timeout=args.timeout,
             workers=args.workers,
+            egress_policies=load_egress_policies(paths.resolve_meta(args.meta)),
         )
     except (OSError, ValueError, yaml.YAMLError) as exc:
         raise SystemExit(f"status: {exc}") from exc
@@ -2044,6 +2046,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     status.add_argument("--timeout", type=float, default=6.0)
     status.add_argument("--workers", type=int, default=6)
+    status.add_argument("--meta", default=None, help="ai-rulec mihomo meta path")
     status.add_argument("--json", action="store_true")
     status.set_defaults(func=_status)
 

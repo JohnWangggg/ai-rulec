@@ -38,13 +38,14 @@ def profile_status(
     check_agents_run: bool = False,
     timeout: float = 6.0,
     workers: int = 6,
+    egress_policies: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Read-only health summary for one FlClash/mihomo profile."""
     profile_file = Path(profile_path).expanduser().resolve()
     if not profile_file.is_file():
         raise ValueError(f"profile not found: {profile_file}")
 
-    info = inspect_profile(profile_file)
+    info = inspect_profile(profile_file, egress_policies)
     config = _runtime_config(profile_file)
     cache = inspect_provider_cache(profile_file)
     state_file = _state_file(profile_file, state_path)

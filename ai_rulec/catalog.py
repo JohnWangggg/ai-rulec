@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from .egress import normalize_egress_policy
 from .models import Rule
 from .normalize import BROAD_ASNS, classify_role, is_shared_apex, is_shared_domain
 from .sources import DOMAIN_KINDS
@@ -388,6 +389,7 @@ def build_catalog(
         score += 0.15 if service_asns or service_cidrs else 0.0
         service_summary[key] = {
             "display_name": cfg.get("display_name", key),
+            "egress_policy": normalize_egress_policy(cfg.get("egress_policy"), service=key),
             "domain_count": len(service_domains),
             "process_count": len(service_processes),
             "ip_asn_count": len(service_asns),

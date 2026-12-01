@@ -14,6 +14,7 @@ from typing import Any
 import yaml
 
 from . import platforms
+from .egress import egress_policy_for
 from .merge import find_profile_auto_switch_exit_targets, infer_target, merge_profile
 from .paths import mihomo_binary as _mihomo_binary
 
@@ -88,7 +89,10 @@ def _candidate_files(root: Path) -> list[Path]:
     return unique
 
 
-def inspect_profile(path: str | Path) -> dict[str, Any]:
+def inspect_profile(
+    path: str | Path,
+    egress_policies: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     path = Path(path)
     data = load_yaml(path)
     groups = [
@@ -106,6 +110,20 @@ def inspect_profile(path: str | Path) -> dict[str, Any]:
         isinstance(provider, dict) and "AI-Rules" in str(provider.get("path", ""))
         for provider in providers.values()
     )
+    service_names: set[str] = set()
+    for rule in rules:
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) != 3 or parts[0].upper() != "RULE-SET":
+            continue
+        provider, target = parts[1], parts[2]
+        service = provider[:-7] if provider.endswith("-domain") else provider
+        if target != service and target.endswith(f"-{service}"):
+            service_names.add(service)
+    if not service_names:
+        for group in groups:
+            name = str(group.get("name") or "")
+            if name.startswith(("AI-", "DEV-")) and "-" in name:
+                service_names.add(name.split("-", 1)[1])
     stat = path.stat()
     return {
         "path": str(path),
@@ -122,7 +140,11 @@ def inspect_profile(path: str | Path) -> dict[str, Any]:
         "ai_groups": ai_groups,
         "managed": managed,
         "target_hint": infer_target(data),
-        "dangerous_exit_targets": find_profile_auto_switch_exit_targets(data),
+        "dangerous_exit_targets": find_profile_auto_switch_exit_targets(data, egress_policies),
+        "egress_policies": {
+            service: egress_policy_for(egress_policies, service)
+            for service in sorted(service_names)
+        },
     }
 
 

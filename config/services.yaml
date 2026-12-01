@@ -1,3 +1,7 @@
+# Optional per-service egress policy (omitted means stability: required):
+#   egress_policy:
+#     stability: required   # required | preferred | optional
+#     notes: single-line operator/agent-facing explanation; never secrets
 services:
   openai:
     display_name: OpenAI

@@ -82,13 +82,54 @@ class StatusReportTests(unittest.TestCase):
                 encoding="utf-8",
             )
             report = profile_status(str(profile), state_path=str(root / "watch.json"))
+            findings = report["profile_info"]["dangerous_exit_targets"]
+            self.assertEqual(len(findings), 1)
             self.assertEqual(
-                report["profile_info"]["dangerous_exit_targets"],
-                [{"group": "AI-openai", "target": "自动选择", "type": "url-test"}],
+                {key: findings[0][key] for key in ("group", "target", "type")},
+                {"group": "AI-openai", "target": "自动选择", "type": "url-test"},
+            )
+            self.assertEqual(findings[0]["service"], "openai")
+            self.assertEqual(findings[0]["stability"], "required")
+            self.assertEqual(
+                report["profile_info"]["egress_policies"]["openai"]["stability"],
+                "required",
             )
             self.assertTrue(
                 any("auto-switching" in warning for warning in report["warnings"]),
                 report["warnings"],
+            )
+
+    def test_status_honors_optional_service_egress_policy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, profile = make_home(Path(tmp))
+            profile.write_text(
+                yaml.safe_dump(
+                    {
+                        "proxies": [],
+                        "proxy-groups": [
+                            {"name": "自动选择", "type": "url-test", "proxies": ["DIRECT"]},
+                            {"name": "DEV-docker", "type": "select", "proxies": ["自动选择", "DIRECT"]},
+                        ],
+                        "rules": ["RULE-SET,docker,DEV-docker", "MATCH,DIRECT"],
+                    },
+                    allow_unicode=True,
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            report = profile_status(
+                str(profile),
+                state_path=str(root / "watch.json"),
+                egress_policies={"docker": {"stability": "optional"}},
+            )
+            self.assertEqual(report["profile_info"]["dangerous_exit_targets"], [])
+            self.assertFalse(
+                any("auto-switching" in warning for warning in report["warnings"]),
+                report["warnings"],
+            )
+            self.assertEqual(
+                report["profile_info"]["egress_policies"]["docker"]["stability"],
+                "optional",
             )
 
 
