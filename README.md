@@ -213,7 +213,7 @@ v1 只有 `apply` / `doctor` / `rollback` 三类动作，每张 plan 一个动�
 
 ```bash
 python3 scripts/check_secrets.py --history   # 敏感信息扫描（CI 同款）
-python3 -m unittest discover -s tests        # 全部单元测试（376）
+python3 -m unittest discover -s tests        # 全部单元测试（397）
 ./scripts/check.sh                           # compileall + unittest 封装
 ```
 

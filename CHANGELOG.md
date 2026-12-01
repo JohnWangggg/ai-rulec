@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-01
+
+本地 AI 网络控制平面成形：`agent-context` 提供脱敏状态，`agent-plan` 把 AI 提案约束为可验证、可回滚的动作，服务级 egress policy 统一出口稳定性判断。
+
 ### Added
 
 - **服务级 egress policy：统一出口稳定性判断模型**：服务目录新增可选 `egress_policy.stability`（`required` / `preferred` / `optional`）与单行 `notes`；缺省保守为 `required`。catalog/coverage 规范化策略，`mihomo-meta.yaml` 通过 `x-ai-rulec-egress-policies` 暴露编译结果（`mihomo-config.yaml` 不携带扩展），`verify` / `apply` / `watch` / `status` / `agent-context` / `agent-plan` 统一按服务判断自动切换出口：`required` 对 agent-plan 是硬拒绝并在人工表面 warning，`preferred` 是 warning，`optional` 明确允许大文件下载类自动切换。显式 target 与隐式推断都按受影响未映射服务的最严格策略判定；内置 dev pack 区分 Git/包仓库/大文件下载，AI pack 按缺省全部为 required。新增 15 个 egress policy 回归测试，并扩展 status/agent-context/agent-plan 覆盖。
@@ -12,6 +16,12 @@
 
 - **agent-plan 推断出口不再误判既有手工选择**：执行端本来就以 `preserve_existing_proxies=True` re-apply；校验端此前却把 profile 中只要存在 url-test/fallback 组就当作所有未 mapping 服务都会继承它，导致已有手动出口的局部变更被过度拒绝。现在只有生成组缺失、或仍是旧 `DIRECT`/空配置并会被 merge 迁移的服务才参与 inferred/explicit target 的最严格策略判定；已有非 `DIRECT` 选择继续保留，只有显式 mapping 才覆盖；若被保留的既有组本身仍暴露自动切换风险，校验给 warning 但不把无关局部变更硬阻断。新增保留组、DIRECT-only 迁移、preserved-risk warning 与 hyphenated pack prefix 四组 agent-plan 回归测试；merge 的 hyphenated prefix 服务归属/父组生成也由 egress policy 测试覆盖。
 - **敏感信息扫描继续降低文档夹具误报**：RFC 保留 `.example` TLD 与 `.test` 一样不再作为 email 命中；路径边界注释改用 `/home/<user>` 形式的扫描安全占位，真实 `/home/` 用户路径仍命中；已提交历史里仅有的 `user/user2` 对比说明行保留极窄上下文豁免，不豁免普通路径。absolute-home 正则不再把引号当成用户名字符，避免拆字符串写法的 scanner 自夹具误报。新增回归测试。
+
+### Verification
+
+- 全套单元测试 **397 个通过，2 个跳过**；egress-policy 集成提交的三平台 CI（Ubuntu / Windows / macOS）通过。
+- 临时目录真实 `build --pack ai,dev` smoke：24 个服务策略进入 `mihomo-meta.yaml`，`mihomo-config.yaml` 不携带扩展，48 providers / 49 rules，`mihomo -t` 通过；realistic `agent-plan` smoke 验证 docker optional 可在其他服务保持手动出口时使用自动切换。
+- wheel 构建与干净 venv 安装 smoke 通过；`python3 scripts/check_secrets.py --history` 0 命中；UI 内嵌 JavaScript 通过 `node --check`。
 
 ## [0.23.4] - 2026-11-30
 
