@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
@@ -193,6 +194,52 @@ def covered_by_known_domain(host: str, services: dict[str, dict[str, Any]]) -> s
         if host == domain or host.endswith("." + domain):
             return service
     return None
+
+
+def _parse_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return None
+
+
+def annotate_candidates(
+    candidates: list[dict[str, Any]],
+    services: dict[str, dict[str, Any]],
+    *,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Annotate public candidate dicts in place with read-time derived facts.
+
+    Coverage is deliberately computed at read time rather than stored in the
+    report: the catalog changes independently of sampling (adoption, manual
+    edits, rebuilds), so a stored flag would go stale between samples.  A
+    covered host no longer falls back to the unmanaged path -- it leaves the
+    review queue because there is nothing left to review, whatever service
+    covers it.  ``days_since_last_seen`` is plain arithmetic on observed
+    timestamps, not a decay judgement: whether an old candidate still matters
+    is a human decision.  Returns ``{"active": n, "covered": n}`` counts.
+
+    *services* must be the effective catalog (curated plus any adoption
+    overlay); callers compose that merge, keeping this function pure.
+    """
+    reference = now or datetime.now(timezone.utc)
+    counts = {"active": 0, "covered": 0}
+    for item in candidates:
+        if not isinstance(item, dict):
+            continue
+        host = normalize_host(item.get("domain"))
+        covered = bool(host) and covered_by_known_domain(host, services) is not None
+        item["covered"] = covered
+        seen = _parse_timestamp(item.get("last_seen"))
+        if seen is None:
+            item["days_since_last_seen"] = None
+        else:
+            item["days_since_last_seen"] = max(0, (reference - seen).days)
+        counts["covered" if covered else "active"] += 1
+    return counts
 
 
 def _tokens(value: str) -> set[str]:

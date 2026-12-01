@@ -49,7 +49,7 @@ from .health import (
     resolve_proxy_url,
     proxy_url_from_config,
 )
-from .learn import LEARNED_FILE, read_suggestions
+from .learn import LEARNED_FILE, annotate_candidates, load_service_catalog, read_suggestions
 from .merge import merge_profile, parse_target_map
 from .probe import load_probes, probe_domains
 from .profile import (
@@ -1159,13 +1159,20 @@ def _learn(args: argparse.Namespace) -> int:
         return 1
     if not report.get("available"):
         print(f"learn:   unavailable ({report.get('reason') or 'external-controller not available'})")
-    summary = report.get("summary") or {}
-    count = int(summary.get("candidates") or len(report.get("candidates") or []))
-    print(f"learned: {count} candidates")
+    candidates = [item for item in report.get("candidates") or [] if isinstance(item, dict)]
+    catalog = merge_adopted_services(
+        load_service_catalog(),
+        load_adoptions(adopted_path_for_out(out_dir)),
+    )
+    coverage_counts = annotate_candidates(candidates, catalog)
+    active = [item for item in candidates if not item.get("covered")]
+    count = len(active)
+    covered_note = f" (+{coverage_counts['covered']} already covered)" if coverage_counts["covered"] else ""
+    print(f"learned: {count} candidates{covered_note}")
     print(f"file:    {path}")
     if report.get("controller"):
         print(f"api:     {report['controller']}")
-    for item in report.get("candidates") or []:
+    for item in active:
         services = ",".join(item.get("services") or []) or "-"
         evidence = "+".join(str(kind) for kind in item.get("evidence") or [] if kind)
         processes = ",".join(str(process) for process in (item.get("processes") or [])[:2])
@@ -1181,7 +1188,7 @@ def _learn(args: argparse.Namespace) -> int:
     if count:
         print("review these candidates before adding them to services.yaml; nothing was changed")
     if getattr(args, "snippet", False) and count:
-        from .learn import load_service_catalog, render_snippet
+        from .learn import render_snippet
 
         catalog = merge_adopted_services(
             load_service_catalog(),

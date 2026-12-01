@@ -28,7 +28,7 @@
 - 🧾 **目录变更审计**：每次 build 自动对比上一版 `coverage.json` 并写入POSIX 平台 0600 的 `coverage-diff.json`；上游或本地目录导致服务消失、域名清零时，`verify` 与 agent-context 能看到确定性 warning/摘要。build 同时审计目录自洽性（重复策展 host、共享基础设施 apex 过度声称、alias 冲突）与 per-source 贡献矩阵——某个上游来源抓取失败、静默贡献零规则时 verify 直接点名
 - 🛡️ **看护**：后台监控配置文件，订阅更新冲掉 `AI-*` 组就自动补回；写入前用内核校验（`mihomo -t` / `sing-box check`），自动备份，可一键 `rollback`
 - 🩺 **一致性审计**（`health --consistency`）：同一服务多域名分别抓出口 IP，偏离域名直接点名——这是**漏分流规则的铁证**，也是本项目独有的检测（竞对检测工具都是浏览器视角，看不到 CLI agent 的出口）
-- 🔍 **漏网学习**（`learn`）：watch 采样 mihomo `/connections`，把走了 DIRECT/MATCH 的疑似 AI 域名攒成候选清单——把「看连接日志手动补域名」这件苦差自动化
+- 🔍 **漏网学习**（`learn`）：watch 采样 mihomo `/connections`，把走了 DIRECT/MATCH 的疑似 AI 域名攒成候选清单——把「看连接日志手动补域名」这件苦差自动化；候选按证据强度排序，被 adopt 或人工覆盖后立即离开审查队列
 - ✅ **可验证 apply**：`--verify-runtime` 在改动前后跑同一组有界联网冒烟检查，输出 regressions/improvements、写入本地历史，必要时可 `--auto-rollback`
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）

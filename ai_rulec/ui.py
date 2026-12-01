@@ -243,6 +243,7 @@ def _learn_payload() -> dict[str, object]:
             "generated_at": None,
             "summary": {},
             "dismissed": len(dismissed),
+            "covered_count": 0,
             "candidates": [],
         }
     candidates = [
@@ -250,7 +251,23 @@ def _learn_payload() -> dict[str, object]:
         for item in report.get("candidates") or []
         if isinstance(item, dict) and item.get("domain") not in dismissed
     ]
-    candidates.sort(key=lambda item: (-int(item.get("count") or 0), str(item.get("domain") or "")))
+    # Coverage is a read-time derivation: adoption or manual edits change the
+    # catalog independently of sampling, so a covered host leaves the review
+    # queue here even if watch has not sampled since the change.
+    catalog = merge_adopted_services(
+        learn.load_service_catalog(),
+        load_adoptions(adopted_path_for_out(paths.resolve_out(None))),
+    )
+    counts = learn.annotate_candidates(candidates, catalog)
+    active = [item for item in candidates if not item.get("covered")]
+    active.sort(
+        key=lambda item: (
+            0 if "brand" in (item.get("evidence") or []) else 1,
+            -len(item.get("evidence") or []),
+            -int(item.get("count") or 0),
+            str(item.get("domain") or ""),
+        )
+    )
     return {
         "ok": True,
         "missing": False,
@@ -260,7 +277,8 @@ def _learn_payload() -> dict[str, object]:
         "generated_at": report.get("generated_at"),
         "summary": report.get("summary") or {},
         "dismissed": len(dismissed),
-        "candidates": candidates,
+        "covered_count": counts["covered"],
+        "candidates": active,
     }
 
 
@@ -513,7 +531,7 @@ async function loadLearn() {
   } else if (d.available === false) {
     $('learn-at').textContent = '学习器不可用';
   } else {
-    $('learn-at').textContent = `${items.length} 个候选` + (d.dismissed ? ` / 已忽略 ${d.dismissed}` : '');
+    $('learn-at').textContent = `${items.length} 个候选` + (d.dismissed ? ` / 已忽略 ${d.dismissed}` : '') + (d.covered_count ? ` / 已覆盖 ${d.covered_count}` : '');
   }
   $('learn-hint').style.display = items.length ? '' : 'none';
   if (d.missing) {

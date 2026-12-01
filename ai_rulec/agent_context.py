@@ -25,7 +25,16 @@ from .coverage_diff import compact_summary as compact_coverage_diff
 from .coverage_diff import diff_path_for_out
 from .egress import egress_policies_from_meta, egress_policy_for, load_egress_policies
 from . import __version__, defaults, paths
-from .learn import DISMISSED_FILE, LEARNED_FILE, discover_controller, load_dismissed, read_suggestions
+from .adopt import adopted_path_for_out, load_adoptions, merge_adopted_services
+from .learn import (
+    DISMISSED_FILE,
+    LEARNED_FILE,
+    annotate_candidates,
+    discover_controller,
+    load_dismissed,
+    load_service_catalog,
+    read_suggestions,
+)
 from .merge import AUTO_SWITCH_GROUP_TYPES, BUILTIN_TARGETS
 from .profile import list_backups, load_yaml
 from .runtime_check import history_path_for_meta, redact_url
@@ -634,6 +643,7 @@ def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
             "exists": False,
             "domains_included": include_domains,
             "candidate_count": 0,
+            "covered_count": 0,
             "dismissed_count": len(dismissed),
             "service_counts": {},
             "candidates": [],
@@ -643,14 +653,23 @@ def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
         for item in (report.get("candidates") or [])
         if isinstance(item, dict) and item.get("domain") not in dismissed
     ]
+    # Coverage is derived at read time from the effective catalog (curated
+    # plus the adoption overlay): a host adopted since the last sample leaves
+    # the active queue immediately instead of lingering until the next poll.
+    catalog = merge_adopted_services(
+        load_service_catalog(),
+        load_adoptions(adopted_path_for_out(out)),
+    )
+    coverage_counts = annotate_candidates(candidates, catalog)
+    active = [item for item in candidates if not item.get("covered")]
     service_counts: dict[str, int] = {}
-    for item in candidates:
+    for item in active:
         for service in item.get("services") or []:
             key = str(service)
             service_counts[key] = service_counts.get(key, 0) + 1
     public_candidates = []
     if include_domains:
-        for item in candidates:
+        for item in active:
             public_candidates.append(
                 {
                     "domain": item.get("domain"),
@@ -662,6 +681,7 @@ def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
                     "count": item.get("count"),
                     "first_seen": item.get("first_seen"),
                     "last_seen": item.get("last_seen"),
+                    "days_since_last_seen": item.get("days_since_last_seen"),
                 }
             )
     return {
@@ -672,7 +692,8 @@ def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
         "available": report.get("available"),
         "reason": report.get("reason"),
         "domains_included": include_domains,
-        "candidate_count": len(candidates),
+        "candidate_count": len(active),
+        "covered_count": coverage_counts["covered"],
         "dismissed_count": len(dismissed),
         "service_counts": dict(sorted(service_counts.items())),
         "summary": report.get("summary") or {},

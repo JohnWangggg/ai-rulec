@@ -18,6 +18,7 @@ from ai_rulec import watch as watch_module
 from ai_rulec.learn import (
     LEARNED_FILE,
     analyze_connections,
+    annotate_candidates,
     discover_controller,
     fetch_connections,
     process_matches,
@@ -629,3 +630,60 @@ class RenderSnippetTest(unittest.TestCase):
         self.assertEqual(render_snippet({}, self._services()), "")
         report = {"candidates": [self._candidate("x.example.com", [])]}
         self.assertEqual(render_snippet(report, self._services()), "")
+
+
+class AnnotateCandidatesTests(unittest.TestCase):
+    """Read-time coverage annotation: covered hosts leave the review queue."""
+
+    SERVICES = {
+        "openai": {"aliases": ["openai"], "known_domains": ["openai.com", "chatgpt.com"]},
+    }
+
+    def _annotate(self, candidates, now=None):
+        from datetime import datetime, timezone
+
+        reference = now or datetime(2026, 12, 1, tzinfo=timezone.utc)
+        return annotate_candidates(candidates, self.SERVICES, now=reference)
+
+    def test_covered_host_is_flagged(self):
+        candidates = [{"domain": "api.openai.com", "last_seen": "2026-12-01T00:00:00+0000"}]
+        counts = self._annotate(candidates)
+        self.assertTrue(candidates[0]["covered"])
+        self.assertEqual(counts, {"active": 0, "covered": 1})
+
+    def test_suffix_coverage_counts(self):
+        # chatgpt.com curated: any subdomain is covered even if the exact
+        # host was never curated itself.
+        candidates = [{"domain": "deep.sub.chatgpt.com", "last_seen": "2026-12-01T00:00:00+0000"}]
+        self._annotate(candidates)
+        self.assertTrue(candidates[0]["covered"])
+
+    def test_uncovered_host_stays_active(self):
+        candidates = [{"domain": "uncovered.example", "last_seen": "2026-12-01T00:00:00+0000"}]
+        counts = self._annotate(candidates)
+        self.assertFalse(candidates[0]["covered"])
+        self.assertEqual(counts, {"active": 1, "covered": 0})
+
+    def test_coverage_is_any_service_not_just_attributed(self):
+        # Fallback routing disappears no matter which service covers the host;
+        # attribution mismatches are a catalog question, not a review-queue one.
+        candidates = [{"domain": "api.openai.com", "services": ["copilot"], "last_seen": "2026-12-01T00:00:00+0000"}]
+        self._annotate(candidates)
+        self.assertTrue(candidates[0]["covered"])
+
+    def test_days_since_last_seen_is_plain_arithmetic(self):
+        candidates = [{"domain": "x.example", "last_seen": "2026-11-20T10:00:00+0800"}]
+        self._annotate(candidates)
+        # 2026-11-20T10:00+0800 = 2026-11-20T02:00Z; reference 2026-12-01T00:00Z
+        self.assertEqual(candidates[0]["days_since_last_seen"], 10)
+
+    def test_unparseable_timestamp_yields_none_not_error(self):
+        candidates = [{"domain": "x.example", "last_seen": "garbage"}]
+        self._annotate(candidates)
+        self.assertIsNone(candidates[0]["days_since_last_seen"])
+
+    def test_missing_fields_are_tolerated(self):
+        candidates = [{"domain": "x.example"}, {}]
+        counts = self._annotate(candidates)
+        self.assertEqual(counts["active"], 2)
+        self.assertIsNone(candidates[0]["days_since_last_seen"])

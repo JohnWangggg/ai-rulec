@@ -115,6 +115,88 @@ class UiLearnApiTests(unittest.TestCase):
         domains = [item["domain"] for item in data["candidates"]]
         self.assertEqual(domains, ["api-gemini-x.example.net", "cdn-claude-x.example.com"])
 
+    def test_covered_candidates_leave_the_review_queue(self):
+        # api.openai.com is covered by the real bundled catalog (openai.com is
+        # curated): the review queue exists for uncovered hosts only.
+        report = json.loads(json.dumps(SAMPLE_REPORT))
+        report["candidates"].append(
+            {
+                "domain": "api.openai.com",
+                "services": ["openai"],
+                "evidence": ["brand"],
+                "count": 99,
+                "first_seen": "2026-02-01T09:00:00+0800",
+                "last_seen": "2026-02-01T09:30:00+0800",
+            }
+        )
+        self._write_report(report)
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        domains = [item["domain"] for item in data["candidates"]]
+        self.assertNotIn("api.openai.com", domains)
+        self.assertEqual(data["covered_count"], 1)
+
+    def test_adopted_host_leaves_queue_via_overlay_not_yaml(self):
+        # The adopt loop writes the overlay, never services.yaml: coverage
+        # must follow the overlay or the closed loop visibly leaks.
+        report = json.loads(json.dumps(SAMPLE_REPORT))
+        # gemini is a real service in the bundled catalog; claude is not (the
+        # real service is anthropic), and the overlay may never invent one.
+        victim = report["candidates"][1]["domain"]
+        assert victim == "api-gemini-x.example.net"
+        (self.out / "adopted-domains.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "services": {
+                        "gemini": {"domains": {victim: {"adopted_at": "2026-02-01T10:00:00+0000"}}}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        self._write_report(report)
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        domains = [item["domain"] for item in data["candidates"]]
+        self.assertNotIn(victim, domains)
+        self.assertEqual(data["covered_count"], 1)
+        # The other candidate is unaffected.
+        self.assertEqual(domains, ["cdn-claude-x.example.com"])
+
+    def test_uncovered_candidates_carry_recency_fact(self):
+        self._write_report()
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        for item in data["candidates"]:
+            self.assertIn("days_since_last_seen", item)
+            self.assertFalse(item["covered"])
+
+    def test_evidence_strength_orders_before_count(self):
+        report = json.loads(json.dumps(SAMPLE_REPORT))
+        # brand+process evidence outranks higher-count brand-only evidence.
+        report["candidates"][0]["evidence"] = ["brand", "process"]
+        report["candidates"][0]["count"] = 1
+        report["candidates"][1]["evidence"] = ["brand"]
+        report["candidates"][1]["count"] = 99
+        self._write_report(report)
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        domains = [item["domain"] for item in data["candidates"]]
+        self.assertEqual(domains[0], "cdn-claude-x.example.com")
+
+    def test_brand_evidence_outranks_process_only(self):
+        report = json.loads(json.dumps(SAMPLE_REPORT))
+        report["candidates"][0]["evidence"] = ["process"]
+        report["candidates"][0]["count"] = 99
+        report["candidates"][1]["evidence"] = ["brand"]
+        report["candidates"][1]["count"] = 1
+        self._write_report(report)
+        status, data = self._get("/api/learn")
+        self.assertEqual(status, 200)
+        domains = [item["domain"] for item in data["candidates"]]
+        self.assertEqual(domains[0], "api-gemini-x.example.net")
+
     def _snippet_catalog(self):
         return {
             "claude": {"aliases": ["claude"], "known_domains": ["claude.ai"]},

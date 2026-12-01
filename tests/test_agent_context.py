@@ -329,6 +329,48 @@ class AgentContextTests(unittest.TestCase):
             self.assertNotIn("sample_chains", candidate)
             self.assertNotIn("Secret Node", json.dumps(included))
 
+    def test_covered_learned_candidates_leave_active_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, out, meta = make_layout(root)
+            (out / "learned-domains.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "generated_at": "2026-01-01T00:00:00+00:00",
+                        "configured": True,
+                        "available": True,
+                        "summary": {"candidates": 2},
+                        "candidates": [
+                            {
+                                # Covered by the real bundled catalog: openai.com
+                                # is curated, so this host no longer falls back.
+                                "domain": "api.openai.com",
+                                "services": ["openai"],
+                                "evidence": ["brand"],
+                                "count": 9,
+                                "last_seen": "2026-01-01T00:01:00+0000",
+                            },
+                            {
+                                "domain": "uncovered.example",
+                                "services": ["openai"],
+                                "evidence": ["brand"],
+                                "count": 1,
+                                "last_seen": "2026-01-01T00:01:00+0000",
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            context = build_agent_context(profile, out=out, meta=meta)
+            section = context["learn"]
+
+            self.assertEqual(section["candidate_count"], 1)
+            self.assertEqual(section["covered_count"], 1)
+            self.assertEqual(section["service_counts"], {"openai": 1})
+
     def test_runtime_history_is_summarized_without_probe_urls_or_backup_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

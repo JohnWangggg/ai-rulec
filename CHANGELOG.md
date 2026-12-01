@@ -4,6 +4,8 @@
 
 ### Added
 
+- **学习闭环修复：已覆盖候选立即离开审查队列**：此前 `adopt-learned` 采纳或人工手动覆盖的 host 永远留在学习候选队列——UI 仍按 count 展示、agent-context 仍计入 service_counts，只有 snippet 防御性过滤，闭环在审查面上 visibly 泄漏。现在覆盖判定统一为**读取时派生**：`learn.annotate_candidates` 用有效 catalog（curated + adoption overlay 合并，且 overlay 不能发明新 service）在 UI / `learn` CLI / agent-context 读取时实时标注，catalog 变化后已覆盖 host 立即离开活跃队列，不等下一次采样。候选同时携带 `days_since_last_seen` 纯算术事实（是否衰减由人决定，不做自动推断）；UI 审查队列改用证据强度排序（brand+process 优先于 brand-only，brand 优先于 process-only，再按 count），活跃/已覆盖计数分离并在标题栏显示。新增 annotate 单元、UI 覆盖过滤、overlay 闭环集成、证据排序与 agent-context 计数回归测试。
+
 - **per-source 贡献矩阵：来源价值与静默抓取失败审计**：`coverage.json` 新增 `sources` 段，记录每个上游来源的 domain/process/ASN/CIDR 规则贡献、routed/unrouted 拆分与贡献服务列表；矩阵从 `source_meta` 播种，因此文件缺失或上游变空的来源以 `empty: true` 显式出现，而不是从审计中消失（`load_rules` 只在全部来源缺失时才报错，单个来源静默失败此前完全不可见）。`verify` 对零贡献来源按名 warning（来源名是公开上游元数据，无脱敏需要）；build JSON 报告携带完整矩阵，`agent-context` 的 `build.coverage.sources` 暴露紧凑计数，unrouted 高属于来源覆盖宽度的固有属性而不作为问题信号。新增矩阵计算、curated seed 排除、多来源计数、零贡献 warning 与 agent-context 紧凑化回归测试。
 
 ## [0.26.0] - 2026-12-01

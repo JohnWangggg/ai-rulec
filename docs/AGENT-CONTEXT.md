@@ -26,7 +26,7 @@ ai-rulec agent-context --latest --include-learned-domains
 | `build` | 当前 build/out、catalog/coverage/meta 的存在性、时间、服务列表和计数；`coverage_diff` 是连续 build 覆盖变化的紧凑摘要 |
 | `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 历史/趋势与 agent-plan 审计摘要 |
 | `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
-| `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
+| `learn` | 活跃学习候选计数、服务归因和采样统计；域名默认隐藏；已被覆盖的候选不计入活跃数 |
 | `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-init` 接入模板、`agent-plan` 的 validate/execute 入口与可用 action 类型（含 `adopt-learned`） |
 | `safety_rules` | agent 必须遵守的边界与安全规则 |
 
@@ -102,6 +102,7 @@ agent 应遵守输出中的 `safety_rules`：
 - `status` 面向人，输出本地路径和诊断细节；`agent-context` 面向 agent，字段稳定且脱敏。
 - `health` 是主动探测命令；`agent-context` 默认不主动联网，`--refresh-health` 才把健康结果纳入同一上下文。
 - `learn` 面向人工审阅；`agent-context` 默认只暴露学习候选统计，避免 AI 无意识地扩散用户流量元数据。
+- 学习候选的覆盖判定是读取时派生：catalog 因 adopt/人工编辑/rebuild 变化后，已覆盖 host 立即离开活跃队列（`candidate_count` / `service_counts` 只统计活跃候选，`covered_count` 单独计数），不等下一次采样。`days_since_last_seen` 是对观测时间戳的纯算术，不是衰减判断——旧候选是否仍然重要由人决定。
 - `agent-plan` 是变更入口；`agent-context` 本身保持只读。两者配套时，AI 先读脱敏状态，再提交狭窄 JSON plan，由 ai-rulec 校验和执行。详见 [AGENT-PLAN.md](AGENT-PLAN.md)。
 - `runtime-trends` 是同一趋势摘要的独立只读入口；`agent-context` 默认带最近 20 次窗口，standalone 命令适合调整 `--limit` 或指定 `--out`/`--meta`。
 - `agent-init` 是接入入口：它把这套 context/plan 工作流渲染成 Claude Code / Codex skill、Gemini CLI context 片段或通用说明，避免每个 harness 各自重写安全边界。详见 [AGENT-INTEGRATION.md](AGENT-INTEGRATION.md)。
