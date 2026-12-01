@@ -6,6 +6,7 @@ from typing import Any
 
 from .egress import (
     auto_switch_decision,
+    direct_decision,
     egress_policies_from_meta,
     egress_policy_for,
 )
@@ -210,21 +211,62 @@ def auto_switch_exit_warning(item: dict[str, str]) -> str:
     )
 
 
-def find_profile_auto_switch_exit_targets(
-    data: dict[str, Any],
+def _direct_exit_targets(
+    service_groups: list[dict[str, Any]],
     egress_policies: dict[str, Any] | None = None,
+    group_services: dict[str, str] | None = None,
 ) -> list[dict[str, str]]:
-    """Find generated service groups in an existing profile that reference
-    client-side auto-switching groups.
+    """Primary DIRECT hops in generated groups.
 
-    Merge-time checks see the freshly generated groups.  Status needs the same
-    answer for a profile that was applied earlier, so it reconstructs the
-    generated service groups from their RULE-SET target names.  Generated names
-    are ``<prefix>-<service>``; matching that shape avoids warning on unrelated
-    subscription groups that merely happen to contain a hyphen.  When rules are
-    absent (for example a hand-copied group block), fall back to the built-in
-    AI/DEV naming convention.
+    Only the first proxy is the effective default egress.  The trailing DIRECT
+    fallback that ai-rulec keeps inside every select group is an explicit escape
+    hatch and is not a violation by itself.
     """
+    findings: list[dict[str, str]] = []
+    for group in service_groups:
+        proxies = [str(item) for item in (group.get("proxies") or [])]
+        if not proxies or proxies[0] != "DIRECT":
+            continue
+        group_name = str(group.get("name") or "")
+        service = (group_services or {}).get(group_name) or _service_from_generated_group(group_name)
+        policy = egress_policy_for(egress_policies, service)
+        decision = direct_decision(policy)
+        if decision == "allow":
+            continue
+        finding = {
+            "group": group_name,
+            "target": "DIRECT",
+            "type": "direct",
+            "service": service or "",
+            "stability": str(policy.get("stability") or "required"),
+            "direct": str(policy.get("direct") or "forbid"),
+            "enforcement": decision,
+        }
+        if policy.get("notes"):
+            finding["notes"] = str(policy["notes"])
+        findings.append(finding)
+    return findings
+
+
+def direct_exit_warning(item: dict[str, str]) -> str:
+    """Human warning for a generated service whose primary egress is DIRECT."""
+    requirement = (
+        "forbids direct egress"
+        if item.get("enforcement") == "forbid"
+        else "prefers a proxied egress"
+    )
+    return (
+        f"{item['group']} {requirement} but its primary egress is DIRECT; "
+        "direct routing bypasses the proxy path this catalog is meant to manage. "
+        "Map the service to a select group, or set egress_policy.direct explicitly "
+        "when direct access is intentional"
+    )
+
+
+def _profile_service_groups(
+    data: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], dict[str, str]]:
+    """Reconstruct generated service groups in an already merged profile."""
     groups = [
         group
         for group in (data.get("proxy-groups") or [])
@@ -256,7 +298,25 @@ def find_profile_auto_switch_exit_targets(
         for name, group in by_name.items():
             if name.startswith(("AI-", "DEV-")):
                 service_groups.append(group)
+    return service_groups, by_name, group_services
+
+
+def find_profile_auto_switch_exit_targets(
+    data: dict[str, Any],
+    egress_policies: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Find generated groups that reference client-side auto-switching groups."""
+    service_groups, by_name, group_services = _profile_service_groups(data)
     return _auto_switch_exit_targets(service_groups, by_name, egress_policies, group_services)
+
+
+def find_profile_direct_exit_targets(
+    data: dict[str, Any],
+    egress_policies: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Find generated groups whose primary target is DIRECT."""
+    service_groups, _by_name, group_services = _profile_service_groups(data)
+    return _direct_exit_targets(service_groups, egress_policies, group_services)
 
 
 def merge_profile(
@@ -507,7 +567,13 @@ def merge_profile(
         egress_policies_from_meta(meta, strict=True),
         service_group_services,
     )
+    direct_targets = _direct_exit_targets(
+        service_groups,
+        egress_policies_from_meta(meta, strict=True),
+        service_group_services,
+    )
     warnings = [auto_switch_exit_warning(item) for item in dangerous_targets]
+    warnings.extend(direct_exit_warning(item) for item in direct_targets)
     report = {
         "target": target,
         "target_source": target_source,
@@ -528,6 +594,7 @@ def merge_profile(
         "rules_position": rules_position,
         "services": service_names,
         "dangerous_exit_targets": dangerous_targets,
+        "direct_exit_targets": direct_targets,
         "warnings": warnings,
     }
     return merged, report

@@ -27,7 +27,7 @@ services:
       - github.com
       - api.github.com
     known_processes: [git, gh]
-    egress_policy:             # 可选；缺省等同 stability: required
+    egress_policy:             # 可选；缺省等同 stability: required + direct: forbid
       stability: required
       notes: Account, Git and SSH sessions should not change exit IP mid-operation.
     probes:                    # 可选；目前只有 dev pack 使用
@@ -55,18 +55,19 @@ services:
 | `aliases` | 否 | 来源匹配、用户输入归一化 |
 | `known_domains` | 是 | 编译为 `DOMAIN-SUFFIX` 规则 |
 | `known_processes` | 否 | 编译为 `PROCESS-NAME` 规则（mihomo classical provider）；同时作为 `learn` 的进程归因证据 |
-| `egress_policy` | 否 | 服务级出口稳定性策略；缺省为 `stability: required` |
+| `egress_policy` | 否 | 服务级出口策略；缺省为 `stability: required` + `direct: forbid` |
 | `probes` | 否 | 出口可达性检查；不参与规则文本生成 |
 
 `known_domains` 仍是人工策展的权威目录。`agent-plan adopt-learned` 不会编辑这些 YAML；它把已验证采纳的精确 host 写入 build 目录的 `adopted-domains.json`，后续 `build` 在内存中把该 overlay 合并进对应现有 service 的 `known_domains`，再按同一条 catalog/emit 链编译。overlay 不能创建新 service/pack，不能放宽到 apex，也不能替代人工审查是否应该长期迁入 YAML。
 
 ### 服务级 egress policy
 
-`egress_policy` v1 刻意只建模 ai-rulec 能在本地执行/观察的一个维度：长会话中途换出口 IP 是否可接受。
+`egress_policy` v2 的原则是：**只把 ai-rulec 能在本地验证的维度变成 hard rule**；无法可靠验证的风险维度只能写成 advisory/notes，不能伪装成已经执行的机器策略。当前 hard-verifiable 子集有两个静态可判定维度：长会话中途换出口 IP（`stability`）与是否允许绕过代理直连（`direct`）。
 
 ```yaml
 egress_policy:
-  stability: required   # required | preferred | optional
+  stability: required   # required | preferred | optional；缺省 required
+  direct: forbid        # forbid | warn | allow；缺省 forbid
   notes: 单行说明，最多 300 字符；会进入 agent-context，不要写秘密
 ```
 
@@ -76,11 +77,25 @@ egress_policy:
 | `preferred` | 可用性可让步，但仍偏向固定出口 | `agent-plan` warning 后允许；人工表面仍 warning |
 | `optional` | 明确允许为了可用性自动切换，例如大文件下载 | 不作为危险出口发现；`agent-plan` 允许 |
 
-缺省为 `required` 是保守设计：现有服务与自定义服务不需要迁移，只有明确知道可接受自动切换的服务才应 opt down。`notes` 是解释性元数据，不影响匹配；它会随编译产物与 `agent-context` 暴露给本地 agent，所以不要写节点名、账号、内网地址或凭证。
+| `direct` | 语义 | 主 egress 为 `DIRECT` 时 |
+|---|---|---|
+| `forbid` | 默认；不允许 agent 把服务绕过受管代理路径 | `agent-plan` 拒绝；`apply` / `watch` / `status` 报告 warning |
+| `warn` | 直连可能有合理场景，但必须显式审阅 | `agent-plan` warning 后允许；`apply` / `watch` / `status` warning |
+| `allow` | 目录作者明确允许该服务直连 | 不作为违规发现；`agent-plan` 允许 |
 
-编译后，规范化策略会进入 `coverage.json` 的 service summary 与 `mihomo-meta.yaml` 的 `x-ai-rulec-egress-policies` 扩展字段；`mihomo-config.yaml` 不携带该扩展，避免把 ai-rulec 元数据交给核心解析。`verify` / `apply` / `status` / `agent-plan` / `agent-context` 都读取同一模型，而不是各自硬编码“AI 一律不能自动切换”。当前 v1 不建模无法本地验证的“住宅 IP / 支付出口”属性，避免伪精确。
+`direct` 只判断生成服务组的**主 egress**（`proxies` 第一项）。ai-rulec 在每个 selector 尾部保留的人工 `DIRECT` fallback 是显式逃生口，不会仅因为出现在 fallback 列表就被判违规；但如果主 egress 本身就是 `DIRECT`，规则事实上不再走受管代理路径，默认必须拒绝 agent 静默这样配置。
 
-内置 dev pack 的初版取向：`github` / `gitlab` 为 `required`；多数包仓库为 `preferred`；`docker` / `huggingface` 的大文件下载为 `optional`。AI pack 未逐项重复声明，因此全部按缺省 `required` 编译。
+缺省为 `required + forbid` 是保守设计：现有服务与自定义服务不需要迁移，只有明确知道可接受自动切换或直连的服务才应 opt down/opt in。`notes` 是解释性元数据，不影响匹配；它会随编译产物与 `agent-context` 暴露给本地 agent，所以不要写节点名、账号、内网地址或凭证。
+
+编译后，规范化策略会进入 `coverage.json` 的 service summary 与 `mihomo-meta.yaml` 的 `x-ai-rulec-egress-policies` 扩展字段；`mihomo-config.yaml` 不携带该扩展，避免把 ai-rulec 元数据交给核心解析。`verify` 暴露编译后的策略 schema；`apply` / `watch` / `status` / `agent-plan` / `agent-context` 在真实 profile 语义上执行同一模型，而不是各自硬编码“AI 一律不能自动切换/不能直连”。artifact 中 solo `DIRECT` 是 apply 前模板占位符，因此 verify 不把它当作部署违规，否则每个正常 build 都会产生噪音。
+
+v2 的边界也刻意保持明确：
+
+- **hard-verifiable**：当前只有 `stability` 与 `direct`，因为两者都能从本地生成组/profile 静态判定，并能对 agent-plan 做一致的 hard reject。
+- **advisory-only**：住宅/机房 IP、支付或账号风控敏感度、服务实际容忍度、延迟/带宽预算等目前没有可靠、隐私安全且可复现的本地判定证据；只能写在 `notes` 或文档中，不参与 hard reject。
+- **本里程碑不建模**：DNS 泄露、IPv6 泄露、timezone/locale 一致性、跨服务同出口/隔离、节点 UDP/QUIC 能力、多域名 exit consistency。它们是真实风险，但多数是全局网络卫生或需要运行时 probe/controller 证据；在证据链接入 verified runtime 前，不把字段塞进 per-service egress policy 假装已经执行。
+
+内置 dev pack 的初版取向：`github` / `gitlab` 为 `required`；多数包仓库为 `preferred`；`docker` / `huggingface` 的大文件下载为 `optional`。AI pack 未逐项重复声明，因此全部按缺省 `required + forbid` 编译。
 
 `PROCESS-NAME` 本身是进程级规则，不按目的域名收窄：一旦规则被评估到且可执行名命中，该连接就按对应规则组处理。ai-rulec 的 mihomo 产物刻意让所有服务的精确域名先评估，因此进程规则实际表现为“域名未覆盖后的进程级兜底”；在这个兜底范围内，该进程去往未知目的地的所有连接都会命中。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。
 

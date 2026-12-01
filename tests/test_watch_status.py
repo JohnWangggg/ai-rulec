@@ -99,6 +99,33 @@ class StatusReportTests(unittest.TestCase):
                 report["warnings"],
             )
 
+    def test_status_surfaces_existing_direct_primary_egress(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, profile = make_home(Path(tmp))
+            profile.write_text(
+                yaml.safe_dump(
+                    {
+                        "proxies": [],
+                        "proxy-groups": [
+                            {"name": "AI-openai", "type": "select", "proxies": ["DIRECT"]},
+                        ],
+                        "rules": ["RULE-SET,openai,AI-openai", "MATCH,DIRECT"],
+                    },
+                    allow_unicode=True,
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            report = profile_status(str(profile), state_path=str(root / "watch.json"))
+            findings = report["profile_info"]["direct_exit_targets"]
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0]["service"], "openai")
+            self.assertEqual(findings[0]["enforcement"], "forbid")
+            self.assertTrue(
+                any("primary egress is DIRECT" in warning for warning in report["warnings"]),
+                report["warnings"],
+            )
+
     def test_status_honors_optional_service_egress_policy(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, profile = make_home(Path(tmp))

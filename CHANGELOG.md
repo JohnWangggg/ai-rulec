@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **egress policy v2 首个 hard-verifiable 子集：DIRECT 绕过策略**：服务目录新增 `egress_policy.direct`（`forbid` / `warn` / `allow`），缺省保守为 `forbid`；它会与 `stability` 一起规范化进 coverage 和 `mihomo-meta.yaml`。`agent-plan` 现在拒绝让 `direct: forbid` 的服务显式或隐式落到 DIRECT（包括无 inferred egress 的 fallback 与 adopt-learned re-apply 副作用），`warn` 降级为 warning，`allow` 明确 opt-in；`apply` / `watch` / `status` 对人工配置只告警不硬改写，且只把生成组 proxies 第一项当作主 egress，尾部人工 DIRECT fallback 不误判。`verify` 暴露编译后的 direct schema，但不把 artifact 中 apply 前 solo DIRECT 模板占位符误报为部署违规。`agent-context` 新增 `egress_policy_reasons` 与结构化 `direct_exit_targets`，能在不泄露节点名的前提下区分 `auto-switch` 与 `direct` violation。文档明确 v2 边界：当前 hard rule 只覆盖可静态验证的 stability/direct；住宅/机房、支付风控、延迟预算、DNS/IPv6/timezone、节点 UDP/QUIC 能力等维度在缺乏可靠运行时证据前保持 advisory 或不建模。新增 schema、merge/profile scanner、verify、status、agent-context、agent-plan/adopt 回归测试。
+
 ## [0.25.0] - 2026-12-01
 
 本地 AI 控制平面闭环完成：`agent-init` 负责把统一工作流接入 Claude Code / Codex / Gemini CLI，`runtime-trends` 提供 verified apply 的确定性长期记忆，`adopt-learned` 把漏网域名学习候选纳入同一个狭窄 plan、rebuild、verified apply 与 rollback 边界。

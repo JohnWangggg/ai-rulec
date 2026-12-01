@@ -8,7 +8,7 @@ import yaml
 
 from . import defaults
 from .health import check_agents, load_agents, proxy_skip
-from .merge import auto_switch_exit_warning
+from .merge import auto_switch_exit_warning, direct_exit_warning
 from .profile import (
     _runtime_config,
     inspect_profile,
@@ -85,6 +85,8 @@ def profile_status(
         warnings.append("profile has no AI-* proxy groups")
     for item in info.get("dangerous_exit_targets") or []:
         warnings.append(auto_switch_exit_warning(item))
+    for item in info.get("direct_exit_targets") or []:
+        warnings.append(direct_exit_warning(item))
     if not cache.get("ok"):
         summary = cache.get("summary") or {}
         if info.get("managed") and not summary.get("managed"):

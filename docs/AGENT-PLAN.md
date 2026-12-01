@@ -52,14 +52,15 @@ ai-rulec agent-plan execute plan.json --latest --yes
 
 egress 校验故意收窄：
 
-- 允许目标 profile 中存在的 `select` 组，或内建 `DIRECT`。
+- 允许目标 profile 中存在的 `select` 组；`DIRECT` 只有在受影响服务的 `egress_policy.direct` 允许时才可用。
 - 拒绝不存在的组。
 - 拒绝具体订阅节点；AI 应选择一个人工/客户端维护的 `select` 组，而不是把节点名写进计划。
 - 对 `url-test` / `fallback` / `load-balance` 组读取服务的 `egress_policy.stability`：`required` 拒绝，`preferred` warning 后允许，`optional` 允许；缺省策略是 `required`。
+- 对 `DIRECT` 读取服务的 `egress_policy.direct`：`forbid` 拒绝，`warn` warning 后允许，`allow` 允许；缺省策略是 `forbid`，因为 DIRECT 会绕过受管代理路径。
 - 拒绝 ai-rulec 生成组保留前缀（如 `AI`、`AI-openai`），避免自引用或接管生成层。
 - 拒绝包含 shell-like/control token 的 service 或 egress 字符串；plan 的任何字段都不会被拼进 shell 执行。
-- 如果未显式传 `target` 且会让 ai-rulec 自动推断到自动切换组，按所有实际受影响服务中最严格的策略判断：任一 `required` 受影响则校验失败，只有 `preferred` 则 warning，全部 `optional` 才允许。这里的「实际受影响」不含已经保留非 `DIRECT` 出口的既有生成组。显式 `target` 同样只作用于未 mapping 且会真正继承 target 的服务；因此可以把 required 服务逐项 pin 到手动组，同时让 optional 下载类服务继承自动切换 target。
-- 对本次 plan 不改写、但既有生成组已经保留的自动切换出口，校验会按服务策略给出 warning 而不是硬失败：它能提醒 agent 不要把「plan 合法」误读成「profile 完全没有出口风险」，又不会因为无关局部变更强制要求一次修完整份 profile。
+- 如果未显式传 `target` 且会让 ai-rulec 自动推断到自动切换组，按所有实际受影响服务中最严格的 `stability` 策略判断；如果推断不到出口、生成组会回退到 `DIRECT`，则按最严格的 `direct` 策略判断。这里的「实际受影响」不含已经保留非 `DIRECT` 出口的既有生成组。显式 `target` 同样只作用于未 mapping 且会真正继承 target 的服务；因此可以把 required 服务逐项 pin 到手动组，同时让 optional 下载类服务继承自动切换 target。
+- 对本次 plan 不改写、但既有生成组已经保留的自动切换出口，校验会按服务策略给出 warning 而不是硬失败：它能提醒 agent 不要把「plan 合法」误读成「profile 完全没有出口风险」，又不会因为无关局部变更强制要求一次修完整份 profile。既有主 DIRECT 组也按同一原则处理：未显式指定 target 且 inferred fallback 仍是 DIRECT 时，它只是被保留的风险并 warning；如果 fallback 会把缺失/空组首次落成 DIRECT，或 agent 显式选择 DIRECT 作为 target/mapping，则按 `direct` policy hard reject。
 - 校验只看目标组本身的类型；如果一个 `select` 组内部又嵌套自动切换组，v1 仍无法静态证明最终出口不会漂移。
 
 ### `doctor`
@@ -99,7 +100,7 @@ egress 校验故意收窄：
 - 多服务同时命中的候选允许指定其中一个服务，但 validation 会 warning；单次观察计数为 1 的候选也只 warning，是否采纳仍取决于用户明确批准。
 - malformed 的 `adopted-domains.json` 会让 validation 失败，ai-rulec 不会静默覆盖人工状态。
 - 当前 build 的 `lock.json` 必须带有 reproducible rebuild metadata。旧版本 build 没有这段信息时，先用当前 ai-rulec 重新跑一次 `build`。
-- adoption 的 re-apply 不会显式改 egress，但如果 profile 里还有缺失或旧 DIRECT-only 生成组，re-apply 可能按当前 inferred egress 创建/迁移这些组。validation 会披露该副作用；若推断结果是自动切换组且违反受影响服务的 egress policy，plan 会被拒绝，应先执行一次显式安全的 apply plan。
+- adoption 的 re-apply 不会显式改 egress，但如果 profile 里还有缺失或旧 DIRECT-only 生成组，re-apply 可能按当前 inferred egress 创建/迁移这些组。validation 会披露该副作用；若推断结果是自动切换组并违反 `stability`，或推断不到出口而回退 DIRECT 并违反 `direct`，plan 会被拒绝，应先执行一次显式安全的 apply plan。
 
 真实执行顺序固定为：
 

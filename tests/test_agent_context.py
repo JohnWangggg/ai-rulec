@@ -131,6 +131,25 @@ class AgentContextTests(unittest.TestCase):
             self.assertIn({"name": "自动选择", "type": "url-test", "auto_switch": True}, available)
             self.assertNotIn("AI-openai", [item["name"] for item in available])
 
+    def test_direct_primary_egress_is_policy_violation_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, out, meta = make_layout(root)
+            data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            data["proxy-groups"].insert(
+                2, {"name": "AI-netflix", "type": "select", "proxies": ["DIRECT"]}
+            )
+            data["rules"].insert(0, "RULE-SET,netflix,AI-netflix")
+            write_yaml(profile, data)
+
+            context = build_agent_context(profile, out=out, meta=meta)
+            netflix = context["profile"]["services"]["netflix"]
+            self.assertEqual(netflix["egress"]["name"], "DIRECT")
+            self.assertEqual(netflix["egress_policy"]["direct"], "forbid")
+            self.assertTrue(netflix["egress_policy_violation"])
+            self.assertEqual(netflix["egress_policy_reasons"], ["direct"])
+            self.assertEqual(context["profile"]["direct_exit_targets"][0]["service"], "netflix")
+
     def test_optional_policy_keeps_raw_auto_switch_fact_but_clears_violation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

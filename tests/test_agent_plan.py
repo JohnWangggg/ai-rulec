@@ -474,6 +474,31 @@ class AgentPlanValidationTests(unittest.TestCase):
                 any("create or migrate generated groups" in error and "url-test" in error for error in report["errors"])
             )
 
+    def test_adopt_learned_rejects_first_apply_falling_back_to_direct(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = make_layout(Path(tmp))
+            data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            data["proxy-groups"] = []
+            write_yaml(profile, data)
+            write_rebuild_lock(meta)
+            write_learned(
+                meta,
+                [
+                    {
+                        "domain": "cdn.openai-example.com",
+                        "services": ["openai"],
+                        "evidence": ["brand"],
+                        "count": 2,
+                    }
+                ],
+            )
+            report, action = self.validate(adopt_plan(), profile, meta)
+            self.assertFalse(report["valid"])
+            self.assertIsNone(action)
+            self.assertTrue(
+                any("create or migrate generated groups" in error and "direct=forbid" in error for error in report["errors"])
+            )
+
     def test_adopt_learned_requires_current_rebuild_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             profile, meta = make_layout(Path(tmp))

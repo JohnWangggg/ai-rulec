@@ -108,8 +108,9 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
 
    Choose service names and egress groups only from the current context. Never
    write a concrete subscription proxy node into a plan; use an existing
-   client-maintained `select` group or `DIRECT`. Respect each service's
-   `egress_policy` and any `egress_policy_violation` warning.
+   client-maintained `select` group. Use `DIRECT` only when the affected
+   service explicitly permits it through `egress_policy.direct`; respect each
+   service's `egress_policy` and any `egress_policy_violation` warning.
 
 4. Validate the exact plan file:
 
@@ -200,10 +201,12 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
 - `agent-context` is a redacted local control-plane view, not a sandbox and not
   a complete network audit.
 - `auto_switch_risk` is a fact about the current egress; whether it is a
-  violation depends on the service's `egress_policy.stability`.
+  violation depends on the service's `egress_policy.stability`. A primary
+  DIRECT hop is governed separately by `egress_policy.direct`.
 - `required` services must not use `url-test`, `fallback`, or `load-balance`
   groups. `preferred` services may produce warnings. `optional` services may
-  deliberately use automatic switching.
+  deliberately use automatic switching. `direct: forbid` is the conservative
+  default; only `warn` or `allow` services may use DIRECT in a plan.
 - Existing preserved manual selections should not be overwritten unless the
   user asked for that specific service mapping.
 - A valid plan is not proof that the whole profile is risk-free; read preserved

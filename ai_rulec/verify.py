@@ -525,6 +525,13 @@ def verify_outputs(
         service: policy.get("stability")
         for service, policy in sorted(egress_policies.items())
     }
+    checks["egress_policy_details"] = {
+        service: {
+            "stability": policy.get("stability"),
+            "direct": policy.get("direct"),
+        }
+        for service, policy in sorted(egress_policies.items())
+    }
     findings = checks.setdefault("dangerous_exit_groups", [])
     _check_mihomo_group_types(
         meta, "mihomo-meta.yaml", warnings, findings, prefixes, egress_policies

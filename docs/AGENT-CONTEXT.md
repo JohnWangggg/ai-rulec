@@ -39,16 +39,17 @@ ai-rulec agent-context --latest --include-learned-domains
     "prefix": "AI",
     "egress": {"type": "group", "name": "手动选择", "group_type": "select", "auto_switch": false},
     "fallbacks": [{"type": "builtin", "name": "DIRECT"}],
-    "egress_policy": {"stability": "required"},
+    "egress_policy": {"stability": "required", "direct": "forbid"},
     "auto_switch_risk": false,
+    "egress_policy_reasons": [],
     "egress_policy_violation": false
   }
 }
 ```
 
-如果 egress 是具体订阅节点，输出只会是 `{"type":"proxy-node","redacted":true}`，不会暴露节点名。`available_egress_groups` 只列客户端组及其类型，不列节点清单。
+如果 egress 是具体订阅节点，输出只会是 `{"type":"proxy-node","redacted":true}`，不会暴露节点名。`available_egress_groups` 只列客户端组及其类型，不列节点清单。`dangerous_exit_targets` 与 `direct_exit_targets` 分别给出自动切换和主 DIRECT 的结构化发现；它们只包含生成组、服务、内置 target、policy/enforcement 与目录 notes，不包含订阅节点名。
 
-`egress_policy` 来自服务目录编译结果：`required` 表示默认的稳定性硬要求，`preferred` 表示倾向固定出口，`optional` 表示明确允许自动切换。`auto_switch_risk` 是事实层面信号：当前直接 egress/fallback 是否引用自动切换组；`egress_policy_violation` 是策略判断：该引用是否与服务策略冲突。因此 optional 服务可能同时是 `auto_switch_risk: true` 与 `egress_policy_violation: false`。`build.meta.egress_policies` 同时给出本次 build 编译出的完整服务策略表。agent 应该用这些字段选择 `agent-plan` 的 mapping/target，而不是重新发明一套硬编码规则。
+`egress_policy` 来自服务目录编译结果：`stability` 为 `required` 表示默认的稳定性硬要求，`preferred` 表示倾向固定出口，`optional` 表示明确允许自动切换；`direct` 为 `forbid` 表示默认禁止用 DIRECT 绕过受管代理路径，`warn` 只允许 warning 后显式直连，`allow` 是目录作者的明确 opt-in。`auto_switch_risk` 是事实层面信号：当前直接 egress/fallback 是否引用自动切换组；`egress_policy_reasons` 给出机器可读原因（当前为 `auto-switch` / `direct`），`egress_policy_violation` 是这些原因是否非空的策略判断。因此 optional 服务可能同时是 `auto_switch_risk: true` 与 `egress_policy_violation: false`；主 egress 为 DIRECT 的服务则通常会有 `direct` violation，除非目录明确允许。`build.meta.egress_policies` 同时给出本次 build 编译出的完整服务策略表。agent 应该用这些字段选择 `agent-plan` 的 mapping/target，而不是重新发明一套硬编码规则。
 
 ## runtime.trends
 

@@ -84,7 +84,7 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 3. 需要主动网络健康证据时才使用 `--refresh-health`。
 4. 不默认使用 `--include-learned-domains`，因为学习域名属于用户流量元数据。
 5. 变更必须写成 schema v1 `ai-rulec-plan` JSON。
-6. 只能使用当前 context 中存在的服务名与出口组；不能写具体订阅节点。
+6. 只能使用当前 context 中存在的服务名与出口组；不能写具体订阅节点；`DIRECT` 只在服务 `egress_policy.direct` 明确允许时可用。
 7. 必须先 `agent-plan validate`。
 8. 必须再 `agent-plan execute --dry-run` 预览。
 9. 只有用户明确批准同一张 plan 后，才能 `execute --yes`。

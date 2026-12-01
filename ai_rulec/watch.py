@@ -578,6 +578,8 @@ def _reconcile_once(
             result["apply"] = applied
             if applied.get("dangerous_exit_targets"):
                 result["dangerous_exit_targets"] = applied["dangerous_exit_targets"]
+            if applied.get("direct_exit_targets"):
+                result["direct_exit_targets"] = applied["direct_exit_targets"]
             for warning in applied.get("warnings") or []:
                 if warning not in result["warnings"]:
                     result["warnings"].append(warning)

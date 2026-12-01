@@ -697,15 +697,24 @@ def build_agent_context(
         except (OSError, ValueError, yaml.YAMLError) as exc:
             profile_error = f"service egress parse: {type(exc).__name__}: {exc}"
         dangerous = info.get("dangerous_exit_targets") or []
+        direct_exit_findings = info.get("direct_exit_targets") or []
         risky_groups = {str(item.get("group")) for item in dangerous}
+        direct_groups = {str(item.get("group")) for item in direct_exit_findings}
         services = group_info.get("services") or {}
         for service_name, entry in services.items():
-            entry["egress_policy"] = egress_policy_for(egress_policies, str(service_name))
+            policy = egress_policy_for(egress_policies, str(service_name))
+            entry["egress_policy"] = policy
             direct_targets = [entry.get("egress") or {}, *(entry.get("fallbacks") or [])]
             entry["auto_switch_risk"] = any(
                 bool(target.get("auto_switch")) for target in direct_targets
             )
-            entry["egress_policy_violation"] = str(entry.get("group")) in risky_groups
+            reasons: list[str] = []
+            if str(entry.get("group")) in risky_groups:
+                reasons.append("auto-switch")
+            if str(entry.get("group")) in direct_groups:
+                reasons.append("direct")
+            entry["egress_policy_reasons"] = reasons
+            entry["egress_policy_violation"] = bool(reasons)
         profile = {
             "ok": status.get("ok"),
             "path": display_path(str(status.get("profile"))),
@@ -726,6 +735,7 @@ def build_agent_context(
             "services": services,
             "available_egress_groups": group_info.get("available_egress_groups") or [],
             "dangerous_exit_targets": dangerous,
+            "direct_exit_targets": direct_exit_findings,
             "warnings": status.get("warnings") or [],
             "errors": status.get("errors") or [],
         }
@@ -809,6 +819,7 @@ def build_agent_context(
             "Do not edit proxy profiles, rule providers, subscription files, backups, or ai-rulec state files directly.",
             "Propose changes as a validated ai-rulec-plan whenever possible; mutations must go through plan validation, backup, and verified runtime checks.",
             "Do not reference url-test, fallback, or load-balance groups as final service egress when that conflicts with the service's egress_policy; required forbids them, preferred warns, and optional explicitly permits automatic switching.",
+            "Do not use DIRECT as a service egress when egress_policy.direct forbids it; direct=forbid is the conservative default because it bypasses the managed proxy path.",
             "Do not send this context, raw profiles, subscription content, controller secrets, node names, or learned traffic metadata to third-party services.",
             "Learned domains are user traffic metadata; they are hidden unless the operator explicitly passed --include-learned-domains.",
             "Catalog adoption is limited to the adopt-learned plan action: exact learner-observed hosts only, never invented domains or apex widening.",

@@ -30,9 +30,11 @@ from .adopt import (
 )
 from .egress import (
     auto_switch_decision,
+    direct_decision,
     egress_policies_from_meta,
     egress_policy_for,
     strongest_auto_switch_decision,
+    strongest_direct_decision,
 )
 from .merge import AUTO_SWITCH_GROUP_TYPES, infer_target, meta_prefixes
 from .profile import (
@@ -137,6 +139,7 @@ def _target_affected_services(
     meta: dict[str, Any],
     services: set[str],
     mapped_services: set[str],
+    fallback_target: str | None = None,
 ) -> list[str]:
     """Services whose egress would actually be set from the fallback target.
 
@@ -144,7 +147,8 @@ def _target_affected_services(
     generated service group therefore keeps its current non-DIRECT choice even
     when it is absent from the plan mapping.  Only missing generated groups —
     or legacy empty/DIRECT-only groups migrated by merge_profile — inherit the
-    explicit or inferred fallback target.
+    explicit or inferred fallback target.  When that fallback itself is DIRECT,
+    an already DIRECT-only group is preserved rather than newly affected.
     """
     profile_groups = {
         str(group.get("name")): group
@@ -164,6 +168,8 @@ def _target_affected_services(
             for proxy in (group.get("proxies") or [])
             if isinstance(proxy, str)
         ]
+        if old_proxies == ["DIRECT"] and fallback_target == "DIRECT":
+            continue
         if old_proxies in (["DIRECT"], []):
             affected.append(service)
     return affected
@@ -215,6 +221,46 @@ def _existing_auto_switch_warnings(
                 f"a {target_type} egress for {service} stability={policy.get('stability')}; "
                 "this plan does not change that service"
             )
+    return warnings
+
+
+def _existing_direct_warnings(
+    profile_data: dict[str, Any],
+    meta: dict[str, Any],
+    services: set[str],
+    mapped_services: set[str],
+    egress_policies: dict[str, Any] | None,
+    fallback_target: str | None,
+) -> list[str]:
+    """Warn about pre-existing primary DIRECT egresses preserved by a plan."""
+    profile_groups = {
+        str(group.get("name")): group
+        for group in (profile_data.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    }
+    meta_groups = _meta_service_groups(meta)
+    warnings: list[str] = []
+    for service in sorted(services - set(mapped_services)):
+        group = profile_groups.get(meta_groups.get(service) or "")
+        if not isinstance(group, dict):
+            continue
+        proxies = [
+            str(proxy)
+            for proxy in (group.get("proxies") or [])
+            if isinstance(proxy, str)
+        ]
+        if not proxies or proxies[0] != "DIRECT":
+            continue
+        if fallback_target != "DIRECT":
+            continue
+        policy = egress_policy_for(egress_policies, service)
+        decision = direct_decision(policy)
+        if decision == "allow":
+            continue
+        warnings.append(
+            f"{service} keeps a pre-existing primary DIRECT egress; "
+            f"service direct={policy.get('direct')} ({decision})"
+        )
     return warnings
 
 
@@ -544,6 +590,17 @@ def _validate_egress(
         errors.append(f"{label}: egress target contains shell-like/control token {shell}")
         return
     if target == "DIRECT":
+        policy = policy_override or egress_policy_for(egress_policies, service)
+        decision = direct_decision(policy)
+        affected = subject or service or "the default service"
+        message = (
+            f"{label}: DIRECT bypasses the proxy path; this conflicts with "
+            f"{affected} direct={policy.get('direct')}"
+        )
+        if decision == "forbid":
+            errors.append(message)
+        elif decision == "warn":
+            warnings.append(message)
         return
     if any(target == prefix or target.startswith(f"{prefix}-") for prefix in reserved_prefixes):
         errors.append(f"{label}: {target!r} is reserved for ai-rulec-generated groups")
@@ -703,6 +760,22 @@ def validate_plan(
                         egress_policies,
                     )
                 )
+                raw_fallback_target = raw_action.get("target")
+                fallback_target = (
+                    None
+                    if isinstance(raw_fallback_target, str) and raw_fallback_target.strip()
+                    else (infer_target(profile_data) or "DIRECT")
+                )
+                warnings.extend(
+                    _existing_direct_warnings(
+                        profile_data,
+                        meta,
+                        services,
+                        set(normalized_mapping),
+                        egress_policies,
+                        fallback_target,
+                    )
+                )
                 if target is not None:
                     if not isinstance(target, str) or not target.strip():
                         errors.append("apply.target must be a non-empty string")
@@ -725,6 +798,11 @@ def validate_plan(
                             "warn": "preferred",
                             "allow": "optional",
                         }[target_decision]
+                        target_direct = (
+                            strongest_direct_decision(egress_policies, target_services)
+                            if target_services
+                            else "allow"
+                        )
                         _validate_egress(
                             target,
                             groups=groups,
@@ -733,7 +811,7 @@ def validate_plan(
                             label="target",
                             errors=errors,
                             warnings=warnings,
-                            policy_override={"stability": target_stability},
+                            policy_override={"stability": target_stability, "direct": target_direct},
                             subject="unmapped services",
                         )
                 if not normalized_mapping and not target:
@@ -743,7 +821,7 @@ def validate_plan(
                     if inferred and groups.get(inferred) in AUTO_SWITCH_GROUP_TYPES:
                         unmapped = (
                             _target_affected_services(
-                                profile_data, meta, services, set(normalized_mapping)
+                                profile_data, meta, services, set(normalized_mapping), inferred
                             )
                             if services
                             else []
@@ -767,6 +845,29 @@ def validate_plan(
                             message = ""
                         if message and decision == "forbid":
                             errors.append(message + "; pass an explicit safe target or map affected services")
+                        elif message and decision == "warn":
+                            warnings.append(message)
+                    elif inferred is None:
+                        unmapped = (
+                            _target_affected_services(
+                                profile_data, meta, services, set(normalized_mapping), "DIRECT"
+                            )
+                            if services
+                            else []
+                        )
+                        decision = (
+                            strongest_direct_decision(egress_policies, unmapped)
+                            if unmapped
+                            else "allow"
+                        )
+                        message = (
+                            "services with no explicit target would fall back to DIRECT; "
+                            f"strongest affected service policy is direct={decision}"
+                            if unmapped
+                            else ""
+                        )
+                        if message and decision == "forbid":
+                            errors.append(message + "; pass an explicit proxied target or map affected services")
                         elif message and decision == "warn":
                             warnings.append(message)
                 verify_runtime = raw_action.get("verify_runtime", True)
@@ -839,18 +940,24 @@ def validate_plan(
                 # not been applied before.  Apply the same inferred-egress
                 # policy check as an empty apply, and always disclose that
                 # side effect instead of hiding it inside a catalog action.
+                inferred = infer_target(profile_data) if profile_data else None
                 affected_services = (
-                    _target_affected_services(profile_data, meta, services, set())
+                    _target_affected_services(
+                        profile_data, meta, services, set(), inferred or "DIRECT"
+                    )
                     if services
                     else []
                 )
                 if affected_services and profile_data:
-                    inferred = infer_target(profile_data)
                     inferred_type = groups.get(inferred or "", "builtin" if not inferred else "unknown")
                     decision = (
                         strongest_auto_switch_decision(egress_policies, affected_services)
                         if inferred_type in AUTO_SWITCH_GROUP_TYPES
-                        else "allow"
+                        else (
+                            strongest_direct_decision(egress_policies, affected_services)
+                            if inferred is None
+                            else "allow"
+                        )
                     )
                     target_label = inferred or "DIRECT"
                     message = (
@@ -861,6 +968,8 @@ def validate_plan(
                         message += (
                             f", a {inferred_type} group; strongest affected service policy is {decision}"
                         )
+                    elif inferred is None:
+                        message += f"; strongest affected service policy is direct={decision}"
                     if decision == "forbid":
                         errors.append(message + "; run an explicit safe apply plan before adoption")
                     else:

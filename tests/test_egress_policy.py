@@ -11,19 +11,26 @@ from ai_rulec.agent_plan import validate_plan
 from ai_rulec.catalog import build_catalog
 from ai_rulec.egress import EGRESS_POLICY_KEY, normalize_egress_policy
 from ai_rulec.emit import emit_all
-from ai_rulec.merge import find_profile_auto_switch_exit_targets, merge_profile, meta_prefixes
+from ai_rulec.merge import (
+    find_profile_auto_switch_exit_targets,
+    find_profile_direct_exit_targets,
+    merge_profile,
+    meta_prefixes,
+)
 from ai_rulec.verify import verify_outputs
 
 
-def service(stability=None, notes=None):
+def service(stability=None, notes=None, direct=None):
     data = {
         "display_name": "Svc",
         "aliases": ["svc"],
         "known_domains": ["svc.example"],
         "known_processes": [],
     }
-    if stability is not None:
-        data["egress_policy"] = {"stability": stability}
+    if stability is not None or direct is not None:
+        data["egress_policy"] = {"stability": stability or "required"}
+        if direct is not None:
+            data["egress_policy"]["direct"] = direct
         if notes:
             data["egress_policy"]["notes"] = notes
     return data
@@ -55,7 +62,9 @@ def base_config():
 
 class PolicySchemaTests(unittest.TestCase):
     def test_missing_policy_defaults_to_required(self):
-        self.assertEqual(normalize_egress_policy(None), {"stability": "required"})
+        self.assertEqual(
+            normalize_egress_policy(None), {"stability": "required", "direct": "forbid"}
+        )
 
     def test_invalid_policy_is_rejected(self):
         for raw in (
@@ -63,6 +72,7 @@ class PolicySchemaTests(unittest.TestCase):
             {"stability": "required", "unknown": True},
             "required",
             {"stability": "required", "notes": "multi\nline"},
+            {"stability": "required", "direct": "sometimes"},
         ):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 normalize_egress_policy(raw, service="svc")
@@ -81,6 +91,16 @@ class PolicySchemaTests(unittest.TestCase):
             meta[EGRESS_POLICY_KEY]["svc"]["notes"], "bulk downloads may fail over"
         )
         self.assertNotIn(EGRESS_POLICY_KEY, config)
+
+    def test_direct_policy_is_normalized_and_propagated(self):
+        services = {"svc": service(direct="warn")}
+        catalog, coverage = build_catalog([], services, {})
+        policy = coverage["services"]["svc"]["egress_policy"]
+        self.assertEqual(policy["direct"], "warn")
+        with tempfile.TemporaryDirectory() as tmp:
+            emit_all(catalog, coverage, services, tmp, formats=("mihomo",))
+            meta = yaml.safe_load((Path(tmp) / "mihomo-meta.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(meta[EGRESS_POLICY_KEY]["svc"]["direct"], "warn")
 
 
 class MergePolicyTests(unittest.TestCase):
@@ -112,6 +132,39 @@ class MergePolicyTests(unittest.TestCase):
             base_config(), meta_config(), target="自动选择", providers_dir="AI-Rules"
         )[1]
         self.assertEqual(report["dangerous_exit_targets"][0]["stability"], "required")
+
+    def test_direct_primary_egress_is_reported_unless_policy_allows_it(self):
+        for direct, count in (("forbid", 1), ("warn", 1), ("allow", 0)):
+            report = merge_profile(
+                base_config(),
+                meta_config({"stability": "optional", "direct": direct}),
+                target="DIRECT",
+                providers_dir="AI-Rules",
+            )[1]
+            self.assertEqual(len(report["direct_exit_targets"]), count, direct)
+            if count:
+                finding = report["direct_exit_targets"][0]
+                self.assertEqual(finding["service"], "svc")
+                self.assertEqual(finding["enforcement"], direct)
+                self.assertTrue(any("primary egress is DIRECT" in item for item in report["warnings"]))
+            else:
+                self.assertFalse(any("primary egress is DIRECT" in item for item in report["warnings"]))
+
+    def test_profile_direct_scanner_respects_service_policy(self):
+        profile = {
+            "proxy-groups": [
+                {"name": "AI-svc", "type": "select", "proxies": ["DIRECT"]},
+            ],
+            "rules": ["RULE-SET,svc,AI-svc", "MATCH,DIRECT"],
+        }
+        findings = find_profile_direct_exit_targets(profile)
+        self.assertEqual(findings[0]["service"], "svc")
+        self.assertEqual(
+            find_profile_direct_exit_targets(
+                profile, {"svc": {"stability": "required", "direct": "allow"}}
+            ),
+            [],
+        )
 
     def test_merge_preserves_service_policy_and_parent_for_hyphenated_pack_prefix(self):
         meta = meta_config({"stability": "optional"})
@@ -165,12 +218,15 @@ class VerifyPolicyTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-    def report(self, stability):
+    def report(self, stability, direct=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.write_outdir(root)
+            policy = {"stability": stability}
+            if direct is not None:
+                policy["direct"] = direct
             coverage = {
-                "services": {"svc": {"egress_policy": {"stability": stability}}},
+                "services": {"svc": {"egress_policy": policy}},
                 "summary": {},
             }
             return verify_outputs(str(root), coverage)
@@ -184,6 +240,16 @@ class VerifyPolicyTests(unittest.TestCase):
         report = self.report("preferred")
         self.assertTrue(any("egress stability preferred" in item for item in report["warnings"]))
         self.assertIn("mihomo-meta.yaml:AI-svc", report["checks"]["dangerous_exit_groups"])
+
+    def test_verify_exposes_direct_policy_without_flagging_template_placeholder(self):
+        report = self.report("optional")
+        self.assertEqual(report["checks"]["egress_policies"]["svc"], "optional")
+        self.assertEqual(
+            report["checks"]["egress_policy_details"]["svc"],
+            {"stability": "optional", "direct": "forbid"},
+        )
+        self.assertNotIn("direct_exit_groups", report["checks"])
+        self.assertFalse(any("primary DIRECT egress" in item for item in report["warnings"]))
 
 
 class AgentPlanPolicyTests(unittest.TestCase):
@@ -233,6 +299,100 @@ class AgentPlanPolicyTests(unittest.TestCase):
         report = self.validate({"stability": "optional"})
         self.assertTrue(report["valid"], report["errors"])
         self.assertEqual(report["warnings"], [])
+
+    def test_agent_plan_forbids_direct_mapping_by_default(self):
+        report = self.validate({"stability": "optional"}, mapping={"svc": "DIRECT"})
+        self.assertFalse(report["valid"])
+        self.assertTrue(any("DIRECT bypasses the proxy path" in item for item in report["errors"]))
+
+    def test_agent_plan_forbids_direct_fallback_target_by_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, meta = self.layout(Path(tmp), {"stability": "optional"})
+            plan = {
+                "schema_version": 1,
+                "kind": "ai-rulec-plan",
+                "summary": "fall back to direct",
+                "actions": [{"type": "apply", "target": "DIRECT"}],
+            }
+            report, _action = validate_plan(plan, profile_path=profile, meta_path=meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("unmapped services direct=forbid" in item for item in report["errors"]))
+
+    def test_agent_plan_warns_or_allows_direct_mapping_by_policy(self):
+        report = self.validate(
+            {"stability": "optional", "direct": "warn"}, mapping={"svc": "DIRECT"}
+        )
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertTrue(any("direct=warn" in item for item in report["warnings"]))
+
+        report = self.validate(
+            {"stability": "optional", "direct": "allow"}, mapping={"svc": "DIRECT"}
+        )
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertEqual(report["warnings"], [])
+
+    def test_agent_plan_rejects_unmapped_direct_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, meta = self.layout(root, {"stability": "optional"})
+            data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            data["proxy-groups"] = [{"name": "Out", "type": "select", "proxies": ["DIRECT"]}]
+            profile.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+            meta_data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            meta_data["rule-providers"]["openai"] = {
+                "type": "file", "behavior": "classical", "path": "./AI-Rules/openai.yaml"
+            }
+            meta_data["proxy-groups"].append(
+                {"name": "AI-openai", "type": "select", "proxies": ["DIRECT"]}
+            )
+            meta_data["rules"].insert(0, "RULE-SET,openai,AI-openai")
+            meta_data[EGRESS_POLICY_KEY]["openai"] = {"stability": "required"}
+            meta.write_text(yaml.safe_dump(meta_data, allow_unicode=True), encoding="utf-8")
+            plan = {
+                "schema_version": 1,
+                "kind": "ai-rulec-plan",
+                "summary": "apply without explicit egress",
+                "actions": [{"type": "apply", "mapping": {"svc": "Out"}}],
+            }
+            report, _action = validate_plan(plan, profile_path=profile, meta_path=meta)
+            self.assertFalse(report["valid"])
+            self.assertTrue(any("fall back to DIRECT" in item for item in report["errors"]))
+
+    def test_existing_direct_group_warns_without_blocking_unrelated_apply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, meta = self.layout(root, {"stability": "optional"})
+            data = yaml.safe_load(profile.read_text(encoding="utf-8"))
+            data["proxy-groups"] = [
+                {"name": "Out", "type": "select", "proxies": ["DIRECT"]},
+                {"name": "AI-svc", "type": "select", "proxies": ["DIRECT"]},
+            ]
+            data["rules"] = ["RULE-SET,svc,AI-svc", "MATCH,DIRECT"]
+            profile.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+            meta_data = yaml.safe_load(meta.read_text(encoding="utf-8"))
+            meta_data["rule-providers"]["openai"] = {
+                "type": "file", "behavior": "classical", "path": "./AI-Rules/openai.yaml"
+            }
+            meta_data["proxy-groups"].append(
+                {"name": "AI-openai", "type": "select", "proxies": ["DIRECT"]}
+            )
+            meta_data["rules"].insert(0, "RULE-SET,openai,AI-openai")
+            meta_data[EGRESS_POLICY_KEY]["openai"] = {"stability": "required"}
+            meta.write_text(yaml.safe_dump(meta_data, allow_unicode=True), encoding="utf-8")
+
+            plan = {
+                "schema_version": 1,
+                "kind": "ai-rulec-plan",
+                "summary": "pin openai while preserving svc",
+                "actions": [{"type": "apply", "mapping": {"openai": "Out"}}],
+            }
+            report, _action = validate_plan(plan, profile_path=profile, meta_path=meta)
+            self.assertTrue(report["valid"], report["errors"])
+            self.assertTrue(
+                any("pre-existing primary DIRECT egress" in item for item in report["warnings"]),
+                report["warnings"],
+            )
 
     def test_agent_plan_exposes_policy_in_validation_report(self):
         report = self.validate({"stability": "optional"}, mapping={"svc": "手动选择"})

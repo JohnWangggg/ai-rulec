@@ -15,7 +15,12 @@ import yaml
 
 from . import platforms
 from .egress import egress_policy_for
-from .merge import find_profile_auto_switch_exit_targets, infer_target, merge_profile
+from .merge import (
+    find_profile_auto_switch_exit_targets,
+    find_profile_direct_exit_targets,
+    infer_target,
+    merge_profile,
+)
 from .paths import mihomo_binary as _mihomo_binary
 
 
@@ -141,6 +146,7 @@ def inspect_profile(
         "managed": managed,
         "target_hint": infer_target(data),
         "dangerous_exit_targets": find_profile_auto_switch_exit_targets(data, egress_policies),
+        "direct_exit_targets": find_profile_direct_exit_targets(data, egress_policies),
         "egress_policies": {
             service: egress_policy_for(egress_policies, service)
             for service in sorted(service_names)

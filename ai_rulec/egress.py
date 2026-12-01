@@ -1,10 +1,10 @@
 """Service-level egress policy shared by build, apply, status and agent-plan.
 
-The first version intentionally models only the decision ai-rulec can enforce:
-whether mid-session exit-IP changes are forbidden, merely discouraged, or
-acceptable for a service.  Advisories that cannot be verified locally (for
-example whether an exit is residential) belong in notes/docs, not in a fake
-machine-enforced field.
+Only locally verifiable decisions become enforcement fields: whether
+mid-session exit-IP changes are acceptable, and whether a service may bypass
+the managed proxy path through DIRECT.  Advisories that cannot be verified
+locally (for example whether an exit is residential) belong in notes/docs,
+not in fake machine-enforced fields.
 """
 from __future__ import annotations
 
@@ -15,16 +15,17 @@ import yaml
 
 EGRESS_POLICY_KEY = "x-ai-rulec-egress-policies"
 EGRESS_STABILITIES = {"required", "preferred", "optional"}
-DEFAULT_EGRESS_POLICY = {"stability": "required"}
-_POLICY_FIELDS = {"stability", "notes"}
+DIRECT_POLICIES = {"forbid", "warn", "allow"}
+DEFAULT_EGRESS_POLICY = {"stability": "required", "direct": "forbid"}
+_POLICY_FIELDS = {"stability", "direct", "notes"}
 
 
 def normalize_egress_policy(raw: Any, *, service: str = "service") -> dict[str, Any]:
     """Validate and normalize one service egress policy.
 
-    Missing policy means ``required``: this preserves the safest historical
-    behaviour for existing and custom services.  A service must explicitly opt
-    down to ``preferred`` or ``optional``.
+    Missing policy means ``stability=required`` and ``direct=forbid``: this
+    preserves conservative behaviour for existing and custom services.  A
+    service must explicitly opt down or opt in to weaker guarantees.
     """
     if raw is None:
         return dict(DEFAULT_EGRESS_POLICY)
@@ -41,7 +42,13 @@ def normalize_egress_policy(raw: Any, *, service: str = "service") -> dict[str, 
             f"{service}: egress_policy.stability must be one of "
             + ", ".join(sorted(EGRESS_STABILITIES))
         )
-    policy: dict[str, Any] = {"stability": stability}
+    direct = raw.get("direct", "forbid")
+    if not isinstance(direct, str) or direct not in DIRECT_POLICIES:
+        raise ValueError(
+            f"{service}: egress_policy.direct must be one of "
+            + ", ".join(sorted(DIRECT_POLICIES))
+        )
+    policy: dict[str, Any] = {"stability": stability, "direct": direct}
     notes = raw.get("notes")
     if notes is not None:
         if not isinstance(notes, str):
@@ -64,8 +71,12 @@ def egress_policy_for(
         raw = policies.get(service)
         if isinstance(raw, dict):
             stability = raw.get("stability")
-            if stability in EGRESS_STABILITIES:
+            if isinstance(stability, str) and stability in EGRESS_STABILITIES:
                 result: dict[str, Any] = {"stability": stability}
+                direct = raw.get("direct")
+                result["direct"] = (
+                    direct if isinstance(direct, str) and direct in DIRECT_POLICIES else "forbid"
+                )
                 if isinstance(raw.get("notes"), str) and raw["notes"]:
                     result["notes"] = raw["notes"]
                 return result
@@ -90,6 +101,29 @@ def strongest_auto_switch_decision(
         return "forbid"
     decisions = {
         auto_switch_decision(egress_policy_for(policies, service))
+        for service in services
+    }
+    if "forbid" in decisions:
+        return "forbid"
+    if "warn" in decisions:
+        return "warn"
+    return "allow"
+
+
+def direct_decision(policy: dict[str, Any]) -> str:
+    """Enforcement for bypassing the proxy layer with ``DIRECT``."""
+    value = policy.get("direct")
+    return value if value in DIRECT_POLICIES else "forbid"
+
+
+def strongest_direct_decision(
+    policies: dict[str, Any] | None, services: list[str] | set[str]
+) -> str:
+    """Strictest DIRECT policy across services sharing a default egress."""
+    if not services:
+        return "forbid"
+    decisions = {
+        direct_decision(egress_policy_for(policies, service))
         for service in services
     }
     if "forbid" in decisions:

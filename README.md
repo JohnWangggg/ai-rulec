@@ -119,7 +119,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 ### 服务级 egress policy
 
-服务目录可声明 `egress_policy.stability`：`required`（缺省，长会话/账号敏感服务不得中途换出口 IP）、`preferred`（倾向固定但可因可用性让步）、`optional`（明确允许自动切换，适合大文件下载）。策略会编译进 `coverage.json` 与 `mihomo-meta.yaml` 的 `x-ai-rulec-egress-policies`；`verify` / `apply` / `status` / `agent-plan` / `agent-context` 读取同一模型。内置 dev pack 已区分 Git/包仓库/大文件下载，AI pack 按缺省全部为 `required`。schema 与语义见 [docs/SERVICE-PACKS.md](docs/SERVICE-PACKS.md#服务级-egress-policy)。
+服务目录可声明 `egress_policy.stability`：`required`（缺省，长会话/账号敏感服务不得中途换出口 IP）、`preferred`（倾向固定但可因可用性让步）、`optional`（明确允许自动切换，适合大文件下载）；v2 另增加可静态验证的 `egress_policy.direct`：`forbid`（缺省，禁止 agent 用 DIRECT 绕过受管代理路径）、`warn`（显式审阅后允许）、`allow`（目录作者明确 opt-in）。策略会编译进 `coverage.json` 与 `mihomo-meta.yaml` 的 `x-ai-rulec-egress-policies`；`verify` 暴露编译 schema，`apply` / `status` / `agent-plan` / `agent-context` 在真实 profile 上执行同一模型。内置 dev pack 已区分 Git/包仓库/大文件下载，AI pack 按缺省全部为 `required + forbid`。住宅/机房、支付风控、延迟预算等当前不可可靠验证的维度仍只作为 advisory，不做伪 hard rule。schema 与边界见 [docs/SERVICE-PACKS.md](docs/SERVICE-PACKS.md#服务级-egress-policy)。
 
 ### 一致性审计（`health --consistency`）
 
@@ -183,7 +183,7 @@ ai-rulec agent-plan execute plan.json --latest --dry-run
 ai-rulec agent-plan execute plan.json --latest --yes
 ```
 
-v1 有 `apply` / `doctor` / `rollback` / `adopt-learned` 四类动作，每张 plan 一个动作。`apply` 的 service 必须存在于当前 build，egress 必须是存在的 `select` 组、`DIRECT`，或与服务 egress policy 兼容的自动切换组：`required` 拒绝、`preferred` warning、`optional` 允许。具体订阅节点、生成组保留前缀、未知字段和 shell-like 字符串仍会被拒绝。`adopt-learned` 只能采纳 learner 当前观察到且归因一致的精确 host，写入 build-local `adopted-domains.json`，随后按 lock 记录的输入 rebuild 并走同一条 verified apply 链；失败会尽力回滚 overlay 与本地产物。真实 apply 默认走 backup、强制 mihomo 内核验证、core reload、verified runtime 与 auto-rollback（mihomo 不可用时不探测、不变更）；执行输出只给机器可读摘要，不暴露 backup 路径或 probe URL。完整 schema 与边界见 [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)。
+v1 有 `apply` / `doctor` / `rollback` / `adopt-learned` 四类动作，每张 plan 一个动作。`apply` 的 service 必须存在于当前 build，egress 必须是存在的 `select` 组、与服务 `stability` 兼容的自动切换组，或服务 `direct` 明确允许的 `DIRECT`：`stability` 按 required/preferred/optional 拒绝、warning 或允许，`direct` 按 forbid/warn/allow 拒绝、warning 或允许。具体订阅节点、生成组保留前缀、未知字段和 shell-like 字符串仍会被拒绝。`adopt-learned` 只能采纳 learner 当前观察到且归因一致的精确 host，写入 build-local `adopted-domains.json`，随后按 lock 记录的输入 rebuild 并走同一条 verified apply 链；失败会尽力回滚 overlay 与本地产物。真实 apply 默认走 backup、强制 mihomo 内核验证、core reload、verified runtime 与 auto-rollback（mihomo 不可用时不探测、不变更）；执行输出只给机器可读摘要，不暴露 backup 路径或 probe URL。完整 schema 与边界见 [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)。
 
 ### 本地 AI 接入层（`agent-init`）
 
@@ -230,7 +230,7 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 - 客户端配置目录是候选猜测，以 `discover` 输出为准，必要时 `--root` 指定
 - 探针只做 DNS/TLS/HTTP 可达性，不做账号/区域级验证；`mihomo -t` 只验证配置可加载，不验证路由语义。verified apply 的 canary 也是连通性证据，不证明账号、支付或地区风控安全
 - 后台服务只管规则和缓存的生命周期，不会替你点 FlClash 的启动按钮
-- 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若生成服务组直接引用与其 egress policy 冲突的自动切换组，`apply` / `status` 会告警但不替你改写订阅组；`optional` 服务显式允许这种出口，嵌套在 selector 里的自动组仍无法静态判定
+- 真实出口由 `apply` 从 profile 推断（url-test/fallback 优先，其次 selector），推断不出才退回 `DIRECT`；若生成服务组直接引用与其 egress policy 冲突的自动切换组，或主 egress 是 policy 不允许的 DIRECT，`apply` / `status` 会告警但不替你改写订阅组；`optional` / `direct: allow` 服务可显式放宽，嵌套在 selector 里的自动组仍无法静态判定
 - `PROCESS-NAME` 是**进程级**而不是目的地级规则：规则被评估到且命中后，不按目的域名再收窄。mihomo 产物已用 domain-first 两阶段让精确域名优先，因此它是域名未覆盖后的进程级兜底；sing-box / Surge / Tower / FlClash 仍按合并规则集顺序评估，跨服务共享进程名不代表精确归因。dev pack 为保持工具链出口一致有意使用它，自定义服务时应优先写精确 CLI 可执行名，谨慎加入共享运行时
 
 ## 开发与测试
