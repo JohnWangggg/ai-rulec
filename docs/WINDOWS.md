@@ -10,16 +10,12 @@ Windows 走和 macOS / Linux 相同的顺序：建 venv → 装依赖 → 检查
 |---|---|
 | Windows 10 1809+ / Windows 11 | PowerShell **5.1**（系统自带即可，不需要 PowerShell 7） |
 | 任意版本 | Python **>= 3.10**（[python.org 安装包](https://www.python.org/downloads/windows/) 或 `py` 启动器） |
-| 拉取规则源时 | [Git for Windows](https://git-scm.com/download/win)（`scripts/install.ps1` 用 `git clone`） |
+规则源由包内的 `ai-rulec fetch-sources` 拉取（纯 Python，无需 git/bash）：
 
-`scripts/fetch_sources.sh` 是 bash 脚本，Windows 上不由安装器调用。安装器自己做同一件事：
+- 5 个仓库以 GitHub tarball 下载解压到 `.sources/<名字>/`（commit provenance 记录在 `.ai-rulec-fetch.json`）；
+- 9 个单文件（blackmatrix7 的 6 个 AI 规则集、Loyalsoldier 的 `direct` / `proxy` / `reject`）下载到 `.sources/bm7/` 与 `.sources/loyalsoldier/`。
 
-- 5 个仓库用 `git clone --depth 1` 拉到 `.sources/<名字>/`；
-- 9 个单文件（blackmatrix7 的 6 个 AI 规则集、Loyalsoldier 的 `direct` / `proxy` / `reject`）用 `Invoke-WebRequest` 下载到 `.sources/bm7/` 与 `.sources/loyalsoldier/`。
-
-每条来源**逐个**判断是否存在，已存在就跳过。所以中断后重跑只会补齐缺的部分，修好的 `.sources` 不会被重新拉一遍。如果你已经在 Git Bash 里跑过 `./scripts/fetch_sources.sh`，安装器会发现 `.sources` 齐全，一个网络请求都不发。
-
-不想装 Git for Windows 也行：在 Git Bash 里跑一次 `./scripts/fetch_sources.sh` 再回来跑安装器。两条路都没走时，安装器会在第 4 步停下，并列出还缺哪几个目录。
+每条来源**逐个**判断是否存在，已存在就跳过。所以中断后重跑只会补齐缺的部分，修好的 `.sources` 不会被重新拉一遍。已有的 git clone 也会被识别为齐全而跳过。
 
 ## 安装
 
@@ -177,11 +173,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -NoAge
 **找不到 Python / `python` 打开的是微软商店**
 商店版 `python.exe` 是个跳转壳，`py -3` 能找到真解释器时安装器优先用它。都没有就装官方版，安装时勾选 **Add python.exe to PATH**，然后**开新终端**。也可以直接 `-Python "C:\Python312\python.exe"`。
 
-**`git` 未找到，规则源拉不下来**
-按提示二选一：装 Git for Windows 后开新终端重跑；或在 Git Bash 里跑一次 `./scripts/fetch_sources.sh` 再回来。已有 `.sources` 时安装器不要求 git。
-
 **下载规则源失败（`download failed: ... 403/超时`）**
-企业网络或 GitHub 被拦。设置代理后重跑，或在 Git Bash 里跑 `fetch_sources.sh`（它用 `curl`，会读 `HTTPS_PROXY`）：
+企业网络或 GitHub 被拦。`fetch-sources` 走 urllib，会读 `HTTPS_PROXY` 环境变量。设置代理后重跑：
 
 ```powershell
 $env:HTTPS_PROXY = 'http://127.0.0.1:7890'
@@ -209,7 +202,7 @@ ai-rulec status
 
 ## 已知缺口
 
-- **未在 Windows 真机验证**：本文和 `scripts/install.ps1` 都是在 macOS 上写的，没有在 Windows 上整体跑过。已做的验证（2026-11-29）：真实 PowerShell 7.4（Docker `mcr.microsoft.com/powershell` + python3 镜像）中 `[System.Management.Automation.PSParser]::Tokenize` 解析零错误，且 `-DryRun` 完整跑通——参数绑定、`py`/`python` 探测、Python 版本检查、计划打印（venv/pip/拉源/build/apply/service/ui 八步）全部符合预期；`tests/test_install_windows_script.py` 另有 9 项静态回归（步骤编号顺序、参数表、禁用直接 schtasks、源列表与 `fetch_sources.sh` 防漂移等）。仍未验证的部分：Windows 专属路径（`Scripts\python.exe` venv 布局、`Get-Process FlClash`、计划任务注册、NTFS 权限/符号链接行为）只在真实 Windows 上才会走到。
+- **未在 Windows 真机验证**：本文和 `scripts/install.ps1` 都是在 macOS 上写的，没有在 Windows 上整体跑过。已做的验证（2026-11-29）：真实 PowerShell 7.4（Docker `mcr.microsoft.com/powershell` + python3 镜像）中 `[System.Management.Automation.PSParser]::Tokenize` 解析零错误，且 `-DryRun` 完整跑通——参数绑定、`py`/`python` 探测、Python 版本检查、计划打印（venv/pip/拉源/build/apply/service/ui 八步）全部符合预期；`tests/test_install_windows_script.py` 另有多项静态回归（步骤编号顺序、参数表、禁用直接 schtasks、安装器委托 `fetch-sources` 而不自带源列表等）。仍未验证的部分：Windows 专属路径（`Scripts\python.exe` venv 布局、`Get-Process FlClash`、计划任务注册、NTFS 权限/符号链接行为）只在真实 Windows 上才会走到。
 - **客户端路径是推断的**：`platforms.client_roots()` 的 Windows 条目没有逐个对照真实安装验证，以 `ai-rulec discover` 为准。
 - **SmartScreen 未签名**：安装器不签名，也不下载签名工具；首次运行需要自己解除锁定。
 - **任务不使用 `ONSTART`**：开机未登录时不跑，这是刻意的（无管理员权限，且拿不到用户配置）。

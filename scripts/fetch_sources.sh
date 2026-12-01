@@ -1,34 +1,24 @@
 #!/usr/bin/env bash
+# Compatibility wrapper: the fetch implementation now lives inside the
+# package as `ai-rulec fetch-sources` (pure Python, no git required).
+# This script only forwards to it so existing documentation and muscle
+# memory keep working.
 set -euo pipefail
 
 ROOT="${1:-.sources}"
-mkdir -p "$ROOT"
 
-clone() {
-  local url="$1" name="$2"
-  if [ ! -d "$ROOT/$name/.git" ]; then
-    git clone --depth 1 "$url" "$ROOT/$name"
+if command -v ai-rulec >/dev/null 2>&1; then
+  exec ai-rulec fetch-sources --root "$ROOT"
+fi
+
+# repo checkout without an activated venv: use the project venv if present
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+for venv in "$SCRIPT_DIR/../.venv/bin/ai-rulec" "$SCRIPT_DIR/../venv/bin/ai-rulec"; do
+  if [ -x "$venv" ]; then
+    exec "$venv" fetch-sources --root "$ROOT"
   fi
-}
-
-clone https://github.com/v2fly/domain-list-community.git v2fly_domain-list-community
-clone https://github.com/jinxinkai/clash-ai-rules.git jinxinkai_clash-ai-rules
-clone https://github.com/G4free/clash-ruleset.git G4free_clash-ruleset
-clone https://github.com/ma-wenqian/ai-proxy-rules.git ma-wenqian_ai-proxy-rules
-clone https://github.com/SukkaW/Surge.git SukkaW_Surge
-
-mkdir -p "$ROOT/bm7"
-for name in OpenAI Anthropic Claude Gemini BardAI Copilot; do
-  curl -fsSL \
-    "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/$name/$name.yaml" \
-    -o "$ROOT/bm7/$name.yaml"
 done
 
-mkdir -p "$ROOT/loyalsoldier"
-for name in direct proxy reject; do
-  curl -fsSL \
-    "https://github.com/Loyalsoldier/clash-rules/releases/latest/download/$name.txt" \
-    -o "$ROOT/loyalsoldier/$name.txt"
-done
-
-echo "sources ready in $ROOT"
+echo "error: ai-rulec not found on PATH and no project venv exists" >&2
+echo "install with: pip install ai-rulec   (then re-run this script)" >&2
+exit 1

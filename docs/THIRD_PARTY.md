@@ -1,8 +1,8 @@
 # 第三方来源与归属
 
-本仓库只包含代码、配置和转换逻辑，不包含第三方规则数据，也不包含 `out*/` 生成物。构建时由 `scripts/fetch_sources.sh` 从下列上游拉取；每个来源的 commit/sha256 会写入 `out/lock.json`。
+本仓库只包含代码、配置和转换逻辑，不包含第三方规则数据，也不包含 `out*/` 生成物。构建前由包内命令 `ai-rulec fetch-sources`（`scripts/fetch_sources.sh` 为其兼容包装器）从下列上游拉取；每个来源的 commit/sha256 会写入 `out/lock.json`。
 
-共 **7 个来源**，与 `sources.yaml`、`scripts/fetch_sources.sh`、`scripts/install.ps1` 以及 `ai_rulec/data/sources.yaml` 的内置默认完全一致：5 个整仓 `git clone --depth 1`（v2fly、jinxinkai、G4free、ma-wenqian、SukkaW），加 2 个单文件来源（blackmatrix7 的 6 个 AI 规则集、Loyalsoldier 的 `direct`/`proxy`/`reject`，合计 9 次下载）。`MetaCubeX/meta-rules-dat` **没有被使用**：它不在 `sources.yaml` 里，`fetch_sources.sh` 与 `install.ps1` 也都不拉取它。若以后要用 geosite 数据，需要先加来源、再重新做许可证评估。
+共 **7 个来源**，与 `sources.yaml`、`ai_rulec/fetch_sources.py` 以及 `ai_rulec/data/sources.yaml` 的内置默认完全一致：5 个整仓以 GitHub tarball 下载（v2fly、jinxinkai、G4free、ma-wenqian、SukkaW），加 2 个单文件来源（blackmatrix7 的 6 个 AI 规则集、Loyalsoldier 的 `direct`/`proxy`/`reject`，合计 9 次下载）。`MetaCubeX/meta-rules-dat` **没有被使用**：它不在 `sources.yaml` 里，`fetch-sources` 也不拉取它。若以后要用 geosite 数据，需要先加来源、再重新做许可证评估。
 
 | 来源 | 用途 | 许可证 | 分发注意 |
 |---|---|---|---|

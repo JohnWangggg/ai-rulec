@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1   # Wi
 
 # 或者不装服务，手动跑核心链路
 python3 -m pip install ai-rulec
-./scripts/fetch_sources.sh                              # 拉取规则源（约 20MB）
+ai-rulec fetch-sources                                  # 拉取规则源到 .sources（纯 Python，无需 git）
 ai-rulec build --asn-mode drop --probe --probe-proxy auto --formats all
 ai-rulec apply --latest --dry-run && ai-rulec apply --latest --verify-runtime
 ai-rulec watch --latest --interval 5 --health           # 常驻看护
@@ -91,7 +91,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | Linux | 容器内已验证 | systemd user | [scripts/install.sh](scripts/install.sh) |
 | Windows | 安装器已验证 | Task Scheduler | [scripts/install.ps1](scripts/install.ps1) |
 
-配置随 pip 包分发（`ai_rulec/data/*.yaml`），装完即可用；仓库根的 `config/*.yaml`、`sources.yaml` 存在时优先于内置默认值。Windows 命令差异（`python` / `$env:` / Git for Windows）见 [docs/WINDOWS.md](docs/WINDOWS.md)。
+配置随 pip 包分发（`ai_rulec/data/*.yaml`），装完即可用；仓库根的 `config/*.yaml`、`sources.yaml` 存在时优先于内置默认值。Windows 命令差异（`python` / `$env:`）见 [docs/WINDOWS.md](docs/WINDOWS.md)。
 
 ## 命令一览
 

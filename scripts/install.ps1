@@ -48,7 +48,6 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -DryRun
 
 .NOTES
-    Keep the source list in Get-Sources in sync with scripts/fetch_sources.sh.
 #>
 [CmdletBinding()]
 param(
@@ -226,10 +225,10 @@ try {
         Write-Host "  run    `"$VenvPy`" -m pip install --upgrade setuptools wheel"
         Write-Host "  run    `"$VenvPy`" -m pip install --no-build-isolation -e `"$ProjectDir`""
         if (Test-Path -LiteralPath $SourcesDir) {
-            Write-Host "  fetch  $SourcesDir (only the missing repositories and files)"
+            Write-Host "  fetch  $SourcesDir (only the missing pieces; no git needed)"
         }
         else {
-            Write-Host "  fetch  $SourcesDir (5 git clones and 9 downloads; needs git)"
+            Write-Host "  fetch  $SourcesDir (5 repo tarballs and 9 downloads; no git needed)"
         }
         Write-Host "  run    ai-rulec build --formats all --asn-mode drop --out `"$OutDir`"$probeArgs"
         Write-Host "  run    ai-rulec apply --latest --meta `"$MetaPath`""
@@ -344,93 +343,20 @@ try {
     # -----------------------------------------------------------------------
     Write-Step '4/8 Preparing rule sources'
 
-    function Get-Sources {
-        param([string]$Root)
-
-        # Mirrors scripts/fetch_sources.sh. If the two ever drift, running that
-        # bash script from Git Bash is authoritative; this copy only exists so a
-        # plain PowerShell session can bootstrap without Git Bash semantics.
-        $repos = @(
-            @{ Url = 'https://github.com/v2fly/domain-list-community.git'; Dir = 'v2fly_domain-list-community' },
-            @{ Url = 'https://github.com/jinxinkai/clash-ai-rules.git'; Dir = 'jinxinkai_clash-ai-rules' },
-            @{ Url = 'https://github.com/G4free/clash-ruleset.git'; Dir = 'G4free_clash-ruleset' },
-            @{ Url = 'https://github.com/ma-wenqian/ai-proxy-rules.git'; Dir = 'ma-wenqian_ai-proxy-rules' },
-            @{ Url = 'https://github.com/SukkaW/Surge.git'; Dir = 'SukkaW_Surge' }
-        )
-        $bm7Names = @('OpenAI', 'Anthropic', 'Claude', 'Gemini', 'BardAI', 'Copilot')
-        $liteNames = @('direct', 'proxy', 'reject')
-
-        $git = Get-Command git -ErrorAction SilentlyContinue
-        $missing = @($repos | Where-Object {
-                -not (Test-Path -LiteralPath (Join-Path $Root $_.Dir) -PathType Container)
-            })
-        if ($missing.Count -gt 0 -and -not $git) {
-            $names = ($missing | ForEach-Object { $_.Dir }) -join ', '
-            Fail "git not found, so the rule sources cannot be fetched: $names" @(
-                'option A: install Git for Windows (https://git-scm.com/download/win),',
-                '          open a NEW terminal, re-run this script',
-                'option B: in Git Bash run  ./scripts/fetch_sources.sh  ,',
-                '          then re-run this script (an existing .sources is never re-fetched)'
+    # fetch-sources ships inside the package: no git, no bash, no mirror copy
+    # of the source list to keep in sync (it replaced scripts/fetch_sources.sh).
+    if ($DryRun) {
+        Write-Host "  fetch $SourcesDir via ai-rulec fetch-sources (dry-run: nothing downloaded)"
+    }
+    else {
+        & $AiRulecExe fetch-sources --root $SourcesDir
+        if ($LASTEXITCODE -ne 0) {
+            Fail "fetch-sources failed (exit code $LASTEXITCODE)" @(
+                "check the network path to github.com (set HTTPS_PROXY if it is blocked)",
+                "partial results are fine: re-running this script only fetches what is missing"
             )
         }
-
-        foreach ($repo in $repos) {
-            $target = Join-Path $Root $repo.Dir
-            if (Test-Path -LiteralPath $target -PathType Container) {
-                Write-Host "  keep  $($repo.Dir)"
-                continue
-            }
-            Write-Host "  clone $($repo.Dir)"
-            Invoke-Native -Exe $git.Source -Arguments @('clone', '--depth', '1', $repo.Url, $target) -What "git clone $($repo.Url)"
-        }
-
-        # Per-file, not per-directory: an interrupted run must not leave a
-        # half-filled folder that a re-run then treats as complete.
-        $bm7Dir = Join-Path $Root 'bm7'
-        New-Item -ItemType Directory -Path $bm7Dir -Force | Out-Null
-        foreach ($name in $bm7Names) {
-            $out = Join-Path $bm7Dir "$name.yaml"
-            if (Test-Path -LiteralPath $out) {
-                Write-Host "  keep  bm7/$name.yaml"
-                continue
-            }
-            $uri = "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/$name/$name.yaml"
-            Write-Host "  fetch bm7/$name.yaml"
-            try {
-                Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $out
-            }
-            catch {
-                throw "download failed: $uri ($($_.Exception.Message)); set HTTPS_PROXY if GitHub is blocked"
-            }
-        }
-
-        $liteDir = Join-Path $Root 'loyalsoldier'
-        New-Item -ItemType Directory -Path $liteDir -Force | Out-Null
-        foreach ($name in $liteNames) {
-            $out = Join-Path $liteDir "$name.txt"
-            if (Test-Path -LiteralPath $out) {
-                Write-Host "  keep  loyalsoldier/$name.txt"
-                continue
-            }
-            $uri = "https://github.com/Loyalsoldier/clash-rules/releases/latest/download/$name.txt"
-            Write-Host "  fetch loyalsoldier/$name.txt"
-            try {
-                Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $out
-            }
-            catch {
-                throw "download failed: $uri ($($_.Exception.Message)); set HTTPS_PROXY if GitHub is blocked"
-            }
-        }
     }
-
-    # Incremental by construction: every clone and every download is skipped
-    # when its target already exists, so a re-run repairs a partial fetch.
-    if (Test-Path -LiteralPath $SourcesDir) {
-        Write-Host "  reusing $SourcesDir (missing pieces are fetched below)"
-    }
-    # TLS 1.2 explicitly: some Windows 10 1809 profiles still default lower.
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Get-Sources -Root $SourcesDir
 
     # build reads SOURCE_ROOT first; an absolute path keeps it independent of
     # the directory the caller happened to use.

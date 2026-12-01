@@ -76,7 +76,7 @@ else
 fi
 
 say "4/8 拉取规则源"
-"$ROOT/scripts/fetch_sources.sh" "$ROOT/.sources"
+"$VENV/bin/ai-rulec" fetch-sources --root "$ROOT/.sources"
 
 say "5/8 编译规则"
 "$VENV/bin/ai-rulec" build --formats all --asn-mode drop $PROBE_ARGS

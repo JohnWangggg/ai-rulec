@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **平台与打包硬化：`ai-rulec fetch-sources` 内置子命令，消除三份拉源实现与 git/bash 依赖**：此前 pip 用户无完整首跑路径——README 要求运行只存在于仓库的 `scripts/fetch_sources.sh`（bash + git），`install.ps1` 里另有一份需手工保持同步的 PowerShell 镜像实现（AUDIT.md 张力 2 记录的漂移风险）。现在拉取逻辑作为纯 Python 模块 `ai_rulec/fetch_sources.py` 随包分发：5 个上游仓库改用 GitHub tarball 下载（无需 git，commit provenance 从 codeload 重定向 URL 提取并写入 `.ai-rulec-fetch.json`，`lock.json` provenance 链不降级），9 个单文件原子落盘，tarball 解压做路径穿越防护且 top-level 前缀剥离。逐条增量语义保留：已存在的来源（含既有 git clone）跳过，`--force` 重拉。`install.command` / `install.sh` / `install.ps1` 统一改为调用该 CLI，PowerShell 镜像实现整体删除；`scripts/fetch_sources.sh` 转为转发包装器。Windows 前置依赖不再包含 Git for Windows，Linux 不再需要 bash/curl。新增 tarball 提取、provenance marker、跳过/强制语义、路径穿越防护与失败报告回归测试。
+
 ## [0.27.0] - 2026-12-01
 
 ### Added

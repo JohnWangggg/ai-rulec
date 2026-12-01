@@ -332,6 +332,28 @@ def _probe(args: argparse.Namespace) -> int:
     return 0
 
 
+def _fetch_sources(args: argparse.Namespace) -> int:
+    from .fetch_sources import fetch_sources
+
+    report = fetch_sources(args.root, force=args.force)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        for repo in report["repos"]:
+            line = f"{repo['status']}: {repo['name']}"
+            if repo.get("commit"):
+                line += f" ({repo['commit'][:12]})"
+            if repo.get("error"):
+                line += f" — {repo['error']}"
+            print(line)
+        for item in report["files"]:
+            line = f"{item['status']}: {item['path']}"
+            if item.get("error"):
+                line += f" — {item['error']}"
+            print(line)
+    return 0 if report["ok"] else 1
+
+
 def _merge(args: argparse.Namespace) -> int:
     meta_path = paths.resolve_meta(args.meta)
     if not meta_path.is_file():
@@ -1836,6 +1858,15 @@ def main(argv: list[str] | None = None) -> int:
         help="auto (local mihomo if listening), direct, or an explicit proxy URL",
     )
     probe.set_defaults(func=_probe)
+
+    fetch_src = sub.add_parser(
+        "fetch-sources",
+        help="download upstream rule sources into .sources (no git required)",
+    )
+    fetch_src.add_argument("--root", default=".sources", help="sources directory (default: .sources)")
+    fetch_src.add_argument("--force", action="store_true", help="re-download even when present")
+    fetch_src.add_argument("--json", action="store_true", help="print the full report as JSON")
+    fetch_src.set_defaults(func=_fetch_sources)
 
     merge = sub.add_parser(
         "merge",

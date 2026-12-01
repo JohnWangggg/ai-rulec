@@ -19,13 +19,13 @@ Linux 走和 macOS 相同的顺序：建 venv → 装依赖 → 检查 mihomo �
 sudo apt install python3 python3-venv python3-pip git curl
 
 # Fedora
-sudo dnf install python3 python3-pip git curl
+sudo dnf install python3 python3-pip
 
 # Arch
-sudo pacman -S python git curl
+sudo pacman -S python
 ```
 
-还需要 bash（`scripts/fetch_sources.sh` 用了 `pipefail`）。发行版默认都有。
+规则源由包内的 `ai-rulec fetch-sources` 拉取（纯 Python，无需 git/bash/curl）。
 
 ## 安装
 

@@ -193,14 +193,7 @@ else
 fi
 
 say "4/8 拉取规则源"
-if [ -x "$ROOT/scripts/fetch_sources.sh" ]; then
-  run "$ROOT/scripts/fetch_sources.sh" "$ROOT/.sources"
-elif command -v bash >/dev/null 2>&1; then
-  # fetch_sources.sh 需要 bash（它用了 pipefail），git 检出丢了执行位时走这里
-  run bash "$ROOT/scripts/fetch_sources.sh" "$ROOT/.sources"
-else
-  die "找不到 $ROOT/scripts/fetch_sources.sh 或 bash"
-fi
+run "$VENV/bin/ai-rulec" fetch-sources --root "$ROOT/.sources"
 
 say "5/8 编译规则"
 # shellcheck disable=SC2086  # PROBE_ARGS 需要按词拆成两个参数

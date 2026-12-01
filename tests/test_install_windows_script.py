@@ -64,28 +64,24 @@ class InstallWindowsScriptStaticTests(unittest.TestCase):
         text = read_script()
         self.assertIn("https://pypi.org/simple", text)
 
-    def test_source_repos_match_fetch_sources_sh(self) -> None:
-        ps1 = read_script()
-        with open(FETCH_SH, encoding="utf-8") as handle:
-            sh = handle.read()
-        sh_repos = set(re.findall(r"clone (https://github\.com/\S+\.git) (\S+)", sh))
-        ps1_repos = set(
-            re.findall(r"Url = '(https://github\.com/[^']+\.git)'; Dir = '([^']+)'", ps1)
-        )
-        self.assertEqual(ps1_repos, sh_repos, "Get-Sources drifted from fetch_sources.sh")
+    def test_installer_delegates_fetch_to_cli(self) -> None:
+        # The single source list lives in ai_rulec/fetch_sources.py; the
+        # installer must call the CLI instead of mirroring it.
+        text = read_script()
+        self.assertIn("fetch-sources --root", text)
 
-    def test_bm7_and_loyalsoldier_lists_match_fetch_sources_sh(self) -> None:
-        ps1 = read_script()
+    def test_installer_carries_no_source_list_of_its_own(self) -> None:
+        text = read_script()
+        self.assertNotIn("bm7Names", text)
+        self.assertNotIn("git clone", text)
+        self.assertNotIn(".git'", text)
+        self.assertNotIn("raw.githubusercontent.com/blackmatrix7", text)
+
+    def test_fetch_sources_sh_is_only_a_forwarder(self) -> None:
         with open(FETCH_SH, encoding="utf-8") as handle:
             sh = handle.read()
-        sh_bm7 = re.search(r"for name in ([A-Za-z ]+); do", sh).group(1).split()
-        ps1_bm7 = re.search(r"\$bm7Names = @\(([^)]+)\)", ps1).group(1)
-        for name in sh_bm7:
-            self.assertIn(f"'{name}'", ps1_bm7)
-        sh_lite = re.findall(r"for name in (direct proxy reject); do", sh)
-        self.assertTrue(sh_lite)
-        for name in ("direct", "proxy", "reject"):
-            self.assertIn(f"'{name}'", re.search(r"\$liteNames = @\(([^)]+)\)", ps1).group(1))
+        self.assertIn("fetch-sources --root", sh)
+        self.assertNotIn("git clone", sh)
 
     def test_service_install_uses_ai_rulec_cli(self) -> None:
         text = read_script()

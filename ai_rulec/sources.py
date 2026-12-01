@@ -292,6 +292,12 @@ def _sha256(path: str) -> str:
     return h.hexdigest()
 
 
+def _source_commit(root: str) -> str | None:
+    from .fetch_sources import read_marker_commit
+
+    return read_marker_commit(root) or _git_commit(root)
+
+
 def _git_commit(root: str) -> str | None:
     try:
         out = subprocess.run(
@@ -374,7 +380,7 @@ def build_source_meta(
             name,
             {
                 "root": root,
-                "commit": _git_commit(root),
+                "commit": _source_commit(root),
                 "license": src.get("license"),
                 "redistributable": bool(src.get("redistributable")),
                 "files": {},
@@ -392,7 +398,7 @@ def build_source_meta(
             source_name,
             {
                 "root": root,
-                "commit": _git_commit(root),
+                "commit": _source_commit(root),
                 "license": src.get("license"),
                 "redistributable": bool(src.get("redistributable")),
                 "files": {},

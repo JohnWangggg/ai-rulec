@@ -11,7 +11,7 @@
 
 ## 来源许可证
 
-`ai_rulec/data/sources.yaml` 内置、`scripts/fetch_sources.sh` 与 `scripts/install.ps1` 实际拉取的都是下面 **7 个来源**，没有别的。`MetaCubeX/meta-rules-dat` 常被误列进名单，但它既不在 `sources.yaml` 里，也没有任何拉取脚本下载它；要引入需先加来源并重新评估。
+`ai_rulec/data/sources.yaml` 内置、`ai-rulec fetch-sources` 实际拉取的都是下面 **7 个来源**，没有别的。`MetaCubeX/meta-rules-dat` 常被误列进名单，但它既不在 `sources.yaml` 里，也没有任何拉取脚本下载它；要引入需先加来源并重新评估。
 
 | 来源 | 许可证 | 风险 | 备注 |
 |---|---|---|---|
@@ -26,7 +26,7 @@
 ## 已采用策略
 
 1. **代码 GPL-3.0-or-later**：与 GPL-3.0 的 mihomo/规则生态兼容；允许商业使用、修改、分发，但分发时必须提供对应源码并保留许可证/版权声明。没有担保。
-2. **数据不进仓库**：`.sources/` 已在 `.gitignore`；`fetch_sources.sh` 在构建时从上游拉取。仓库只保留来源元数据、转换代码和测试。
+2. **数据不进仓库**：`.sources/` 已在 `.gitignore`；`fetch-sources` 在构建前从上游拉取。仓库只保留来源元数据、转换代码和测试。
 3. **产物不进仓库**：`out*/` 也不入库。对外分发 `out*/` 前，按来源重新评估；不要默认“生成物是我的”。
 4. **GPL-2.0-only 需单独处理**：blackmatrix7/ios_rule_script 的 GPL-2.0 不能当然升级到 GPL-3.0。若要对外分发包含它的派生产物，先从默认来源移除，或取得授权。
 5. **无许可证/自定义许可证不默认分发**：G4free 无 LICENSE；Sukka、jinx、ma-wenqian 的元数据不标准。保留为本地可选来源，分发前逐项核对。
