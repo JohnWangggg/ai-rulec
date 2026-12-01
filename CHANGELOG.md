@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-01
+
 ### Added
 
 - **学习闭环修复：已覆盖候选立即离开审查队列**：此前 `adopt-learned` 采纳或人工手动覆盖的 host 永远留在学习候选队列——UI 仍按 count 展示、agent-context 仍计入 service_counts，只有 snippet 防御性过滤，闭环在审查面上 visibly 泄漏。现在覆盖判定统一为**读取时派生**：`learn.annotate_candidates` 用有效 catalog（curated + adoption overlay 合并，且 overlay 不能发明新 service）在 UI / `learn` CLI / agent-context 读取时实时标注，catalog 变化后已覆盖 host 立即离开活跃队列，不等下一次采样。候选同时携带 `days_since_last_seen` 纯算术事实（是否衰减由人决定，不做自动推断）；UI 审查队列改用证据强度排序（brand+process 优先于 brand-only，brand 优先于 process-only，再按 count），活跃/已覆盖计数分离并在标题栏显示。新增 annotate 单元、UI 覆盖过滤、overlay 闭环集成、证据排序与 agent-context 计数回归测试。
