@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-01
+
+本地 AI 控制平面闭环完成：`agent-init` 负责把统一工作流接入 Claude Code / Codex / Gemini CLI，`runtime-trends` 提供 verified apply 的确定性长期记忆，`adopt-learned` 把漏网域名学习候选纳入同一个狭窄 plan、rebuild、verified apply 与 rollback 边界。
+
 ### Added
 
 - **`adopt-learned`：漏网域名学习闭环接入 agent-plan**：`agent-plan` 新增第四类窄 action `adopt-learned`，只允许采纳当前 `learned-domains.json` 中仍存在、且与指定 service 归因一致的精确小写 host；禁止 invent 域名、apex widening、共享基础设施 apex、stale/already-covered 候选，每张 plan 最多 20 个域名。真实执行写入 build-local `adopted-domains.json`（POSIX 0600，不编辑 services.yaml/catalog 源文件），按 `lock.json` 新记录的 reproducible build inputs 用 fixed argv rebuild，确认域名进入 generated provider 后走 backup、强制 mihomo 校验、core reload、verified runtime 与 auto-rollback；rebuild/apply/runtime 失败会尽力回滚 adoption overlay 并重建本地产物。`build` 现在自动合并 adoption overlay，agent 接入说明、`agent-context` capabilities/safety rules、隐私文档同步更新。新增 adoption overlay、validation、dry-run/execute audit、成功写入、runtime/rebuild 失败回滚等 14 个回归测试。

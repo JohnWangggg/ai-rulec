@@ -48,7 +48,7 @@
 
 ## 阶段
 
-当前发布版本 **0.24.0**（以 `ai_rulec/__init__.py` 为准）。macOS + FlClash 上已完成真实 apply、订阅重写恢复和流量验证；sing-box/Hiddify 已做 live 配置副本的端到端验证，Surge 已做 profile 副本验证。0.14–0.17 增加了 `ui` 本地控制台、`service` 后台服务（launchd / systemd user / 计划任务）和 macOS / Linux / Windows 三个安装器；0.20 在 systemd 容器内完整跑通了 Linux 安装链路（install.sh 八步 + systemd user unit 真实 enable/active），Windows 安装器在真实 PowerShell 7.4 中通过语法解析与 `-DryRun` 全流程——两者仍未在真实 Linux/Windows 桌面机上验证（见 [PLATFORMS.md](PLATFORMS.md)）。没有接真实节点池，也没有做 token/账号托管；agent 控制平面只约束本地配置变更路径，不做账号安全判断。
+当前发布版本 **0.25.0**（以 `ai_rulec/__init__.py` 为准）。macOS + FlClash 上已完成真实 apply、订阅重写恢复和流量验证；sing-box/Hiddify 已做 live 配置副本的端到端验证，Surge 已做 profile 副本验证。0.14–0.17 增加了 `ui` 本地控制台、`service` 后台服务（launchd / systemd user / 计划任务）和 macOS / Linux / Windows 三个安装器；0.20 在 systemd 容器内完整跑通了 Linux 安装链路（install.sh 八步 + systemd user unit 真实 enable/active），Windows 安装器在真实 PowerShell 7.4 中通过语法解析与 `-DryRun` 全流程——两者仍未在真实 Linux/Windows 桌面机上验证（见 [PLATFORMS.md](PLATFORMS.md)）。没有接真实节点池，也没有做 token/账号托管；agent 控制平面只约束本地配置变更路径，不做账号安全判断。
 
 ## 发布原则
 
