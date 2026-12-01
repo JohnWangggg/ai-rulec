@@ -80,7 +80,7 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 生成的说明要求 agent：
 
 1. 先运行 `ai-rulec agent-context --latest` 读取脱敏上下文。
-2. 使用 `runtime.trends` 作为长期记忆；需要不同窗口时可用只读 `ai-rulec runtime-trends --json`，不要直接读取原始 history。
+2. 使用 `runtime.trends` 作为长期记忆；需要不同窗口时可用只读 `ai-rulec runtime-trends --json`，不要直接读取原始 history。使用 `build.coverage_diff` 判断连续 build 的目录覆盖变化，不要直接读取完整 `coverage-diff.json`，除非用户明确同意暴露详细目录变化数据。
 3. 需要主动网络健康证据时才使用 `--refresh-health`。
 4. 不默认使用 `--include-learned-domains`，因为学习域名属于用户流量元数据。
 5. 变更必须写成 schema v1 `ai-rulec-plan` JSON。

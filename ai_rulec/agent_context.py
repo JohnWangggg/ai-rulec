@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from .coverage_diff import compact_summary as compact_coverage_diff
+from .coverage_diff import diff_path_for_out
 from .egress import egress_policies_from_meta, egress_policy_for, load_egress_policies
 from . import __version__, defaults, paths
 from .learn import DISMISSED_FILE, LEARNED_FILE, discover_controller, load_dismissed, read_suggestions
@@ -231,15 +233,28 @@ def _meta_services(meta: dict[str, Any]) -> list[str]:
 def _build_section(out: Path, meta_path: Path) -> dict[str, Any]:
     catalog_path = out / "catalog.json"
     coverage_path = out / "coverage.json"
+    coverage_diff_path = Path(diff_path_for_out(str(out)))
     catalog = _read_json(catalog_path)
     coverage = _read_json(coverage_path)
+    coverage_diff = _read_json(coverage_diff_path)
     section: dict[str, Any] = {
         "out": display_path(str(out)),
         "exists": out.is_dir(),
         "catalog": {"path": display_path(str(catalog_path)), "exists": catalog_path.is_file()},
         "coverage": {"path": display_path(str(coverage_path)), "exists": coverage_path.is_file()},
+        "coverage_diff": {
+            "path": display_path(str(coverage_diff_path)),
+            "exists": coverage_diff_path.is_file(),
+        },
         "meta": {"path": display_path(str(meta_path)), "exists": meta_path.is_file()},
     }
+    if (
+        coverage_diff.get("kind") == "ai-rulec-coverage-diff"
+        and coverage_diff.get("schema_version") == 1
+    ):
+        section["coverage_diff"].update(compact_coverage_diff(coverage_diff))
+    elif coverage_diff_path.is_file():
+        section["coverage_diff"]["error"] = "invalid or unreadable coverage diff"
     if catalog:
         section["catalog"].update(
             {
@@ -822,6 +837,7 @@ def build_agent_context(
             "Do not use DIRECT as a service egress when egress_policy.direct forbids it; direct=forbid is the conservative default because it bypasses the managed proxy path.",
             "Do not send this context, raw profiles, subscription content, controller secrets, node names, or learned traffic metadata to third-party services.",
             "Learned domains are user traffic metadata; they are hidden unless the operator explicitly passed --include-learned-domains.",
+            "Use build.coverage_diff as the compact catalog-change summary; do not read the full coverage-diff.json artifact unless the operator explicitly approves detailed catalog-change data; removed entries may include adopted learned hosts.",
             "Catalog adoption is limited to the adopt-learned plan action: exact learner-observed hosts only, never invented domains or apex widening.",
             "ai-rulec cannot technically prevent a shell-capable local agent from bypassing it; this interface is the safer auditable standard path, not a sandbox.",
         ],

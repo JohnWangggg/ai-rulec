@@ -12,6 +12,7 @@ import yaml
 
 from ai_rulec import cli
 from ai_rulec.agent_context import build_agent_context, display_path
+from ai_rulec.coverage_diff import compare_coverage
 
 
 def write_yaml(path: Path, data: dict) -> None:
@@ -130,6 +131,48 @@ class AgentContextTests(unittest.TestCase):
             available = context["profile"]["available_egress_groups"]
             self.assertIn({"name": "自动选择", "type": "url-test", "auto_switch": True}, available)
             self.assertNotIn("AI-openai", [item["name"] for item in available])
+
+    def test_build_coverage_diff_is_compact_and_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, out, meta = make_layout(root)
+            before = {
+                "schema_version": 1,
+                "generated_at": "2026-01-01T00:00:00+00:00",
+                "services": {
+                    "openai": {
+                        "domains": ["removed-host.example"],
+                        "processes": [],
+                        "ip_asns": [],
+                        "ip_cidrs": [],
+                        "sources": [],
+                    }
+                },
+            }
+            after = {
+                "schema_version": 1,
+                "generated_at": "2026-01-02T00:00:00+00:00",
+                "services": {
+                    "openai": {
+                        "domains": [],
+                        "processes": [],
+                        "ip_asns": [],
+                        "ip_cidrs": [],
+                        "sources": [],
+                    }
+                },
+            }
+            diff = compare_coverage(before, after, baseline_status="compared")
+            (out / "coverage-diff.json").write_text(json.dumps(diff), encoding="utf-8")
+
+            context = build_agent_context(profile, out=out, meta=meta)
+            section = context["build"]["coverage_diff"]
+
+            self.assertTrue(section["exists"])
+            self.assertEqual(section["baseline"], "compared")
+            self.assertEqual(section["domains_removed"], 1)
+            self.assertEqual(section["alerts"][0]["service"], "openai")
+            self.assertNotIn("removed-host.example", json.dumps(section))
 
     def test_direct_primary_egress_is_policy_violation_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

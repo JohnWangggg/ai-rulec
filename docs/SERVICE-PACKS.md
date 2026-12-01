@@ -97,6 +97,14 @@ v2 的边界也刻意保持明确：
 
 内置 dev pack 的初版取向：`github` / `gitlab` 为 `required`；多数包仓库为 `preferred`；`docker` / `huggingface` 的大文件下载为 `optional`。AI pack 未逐项重复声明，因此全部按缺省 `required + forbid` 编译。
 
+### coverage diff：连续 build 的覆盖变化审计
+
+`build` 在覆盖写入新的 `coverage.json` 前，会先读取同一个 out 目录里上一版有效 schema v1 coverage，并写出 `coverage-diff.json`。第一次 build 的 baseline 是 `missing`；coverage 缺失、 malformed 或 schema 不支持时是 `invalid`。diff 只比较稳定的集合字段：`domains`、`processes`、`ip_asns`、`ip_cidrs`、`sources`，顺序和 `generated_at` 不算变化。
+
+完整 diff artifact 包含每个新增、删除或已修改服务的 added/removed 值，用于本地审计上游或目录输入到底删掉了什么；`totals.services.changed` 只统计前后都存在的修改服务，新增/删除服务分别计数。它可能保留曾经被 `adopt-learned` 采纳、后来又移除的学习 host，因此在 POSIX 平台权限为 0600。`build` JSON 报告、`verify` 与 `agent-context` 只暴露 compact 摘要（总量与各服务计数、baseline、service alert），不暴露这些值。
+
+v1 只有两个确定性 alert：`service_removed`（服务从 catalog 消失）与 `service_lost_all_domains`（服务此前有域名、现在一个都没有）。它不发明质量评分，也不把一次大比例增删武断判成错误；是否接受变化仍取决于来源审查与人工/agent 判断。baseline 为 `invalid` 时 `verify` 会 warning，因为这次无法证明覆盖没有倒退。`coverage-diff.json` 每次 build 都会被下一次对比覆盖，因此它回答的是“这次 build 相对上一版发生了什么”，不是长期历史数据库。
+
 `PROCESS-NAME` 本身是进程级规则，不按目的域名收窄：一旦规则被评估到且可执行名命中，该连接就按对应规则组处理。ai-rulec 的 mihomo 产物刻意让所有服务的精确域名先评估，因此进程规则实际表现为“域名未覆盖后的进程级兜底”；在这个兜底范围内，该进程去往未知目的地的所有连接都会命中。dev pack 为保持同一工具链出口一致有意使用它；自定义服务应优先写精确 CLI 可执行名，谨慎加入 `node` 这类共享运行时。
 
 mihomo 的进程匹配还有两个容易误解的语义：`PROCESS-NAME` 使用大小写不敏感的精确匹配；`strict` 模式不是启动时静态扫描规则表，而是**进程规则被实际评估到时才查询进程**，且每条连接只尝试一次。sing-box 与 Surge 的 `process_name` / `PROCESS-NAME` 都是大小写敏感精确匹配，因此同一份目录里有意义地保留 `ChatGPT` / `chatgpt` / `.exe` 变体；不要为了 mihomo 的 EqualFold 提前去重。ai-rulec 的 mihomo 产物先把所有服务的 domain provider 评估完，再评估 classical provider（其中含进程/ASN/CIDR），所以已被域名精确覆盖的连接可能根本没有 `process` 字段；继续下坠的未知连接反而会触发查询，正好为 `learn` 提供漏网证据。`find-process-mode: off` 会让进程规则与进程证据都失效，`always` 更完整但有额外查询成本。

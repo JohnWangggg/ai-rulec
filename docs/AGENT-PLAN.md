@@ -128,6 +128,6 @@ egress 校验故意收窄：
 - 不直接编辑 `services.yaml` / catalog 源文件；`adopt-learned` 只写 build-local adoption overlay，且域名必须来自 learner 证据。
 - 不创建、删除或重命名客户端策略组。
 - 不允许一张 plan 串多个 mutation；失败事务语义先保持简单。
-- 不建模或验证“住宅 IP / 支付出口 / 地区风控”这类当前无法本地证明的属性；egress policy v1 只判断中途换出口 IP 的稳定性要求。
+- 不建模或验证“住宅 IP / 支付出口 / 地区风控”这类当前无法本地证明的属性；egress policy 当前只对可静态判定的稳定性（`stability`）与 DIRECT 绕过（`direct`）做统一 hard/advisory 判断。
 - 不承诺恢复客户端外部状态；rollback 只恢复 ai-rulec 写入的 profile/rules 备份。
 - 不做账号安全证明；runtime regression 只是小样本网络回归证据。

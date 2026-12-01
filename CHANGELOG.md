@@ -4,6 +4,7 @@
 
 ### Added
 
+- **catalog coverage diff：连续 build 的上游/目录覆盖变化审计**：`build` 在覆盖 `coverage.json` 前自动对比上一版有效 schema v1 coverage，并写出POSIX 平台 0600 的 `coverage-diff.json`；它比较稳定的 `domains` / `processes` / `ip_asns` / `ip_cidrs` / `sources` 集合，不把顺序或时间戳当变化。build JSON 报告、`verify` 与 `agent-context` 只暴露 compact 摘要和 `service_removed` / `service_lost_all_domains` 确定性 alert，不暴露完整 diff 中可能保留的 adopted learned host；完整 artifact 用于本地审计，不作为长期历史数据库或质量评分。新增纯 diff、build 集成、verify warning、agent-context 脱敏摘要与 POSIX 权限回归测试。
 - **egress policy v2 首个 hard-verifiable 子集：DIRECT 绕过策略**：服务目录新增 `egress_policy.direct`（`forbid` / `warn` / `allow`），缺省保守为 `forbid`；它会与 `stability` 一起规范化进 coverage 和 `mihomo-meta.yaml`。`agent-plan` 现在拒绝让 `direct: forbid` 的服务显式或隐式落到 DIRECT（包括无 inferred egress 的 fallback 与 adopt-learned re-apply 副作用），`warn` 降级为 warning，`allow` 明确 opt-in；`apply` / `watch` / `status` 对人工配置只告警不硬改写，且只把生成组 proxies 第一项当作主 egress，尾部人工 DIRECT fallback 不误判。`verify` 暴露编译后的 direct schema，但不把 artifact 中 apply 前 solo DIRECT 模板占位符误报为部署违规。`agent-context` 新增 `egress_policy_reasons` 与结构化 `direct_exit_targets`，能在不泄露节点名的前提下区分 `auto-switch` 与 `direct` violation。文档明确 v2 边界：当前 hard rule 只覆盖可静态验证的 stability/direct；住宅/机房、支付风控、延迟预算、DNS/IPv6/timezone、节点 UDP/QUIC 能力等维度在缺乏可靠运行时证据前保持 advisory 或不建模。新增 schema、merge/profile scanner、verify、status、agent-context、agent-plan/adopt 回归测试。
 
 ## [0.25.0] - 2026-12-01

@@ -30,6 +30,13 @@ from .adopt import (
     merge_adopted_services,
 )
 from .catalog import build_catalog
+from .coverage_diff import (
+    compact_summary as compact_coverage_diff,
+    compare_coverage,
+    diff_path_for_out,
+    load_baseline as load_coverage_baseline,
+    write_diff as write_coverage_diff,
+)
 from .egress import load_egress_policies
 from .emit import emit_all
 from .consistency import audit_consistency, load_services
@@ -210,8 +217,19 @@ def _build(args: argparse.Namespace) -> int:
 
     catalog_path = os.path.join(args.out, "catalog.json")
     coverage_path = os.path.join(args.out, "coverage.json")
+    coverage_diff_path = diff_path_for_out(args.out)
+    previous_coverage, coverage_baseline_status, coverage_baseline_error = load_coverage_baseline(
+        coverage_path
+    )
     _write_json(catalog_path, catalog)
     _write_json(coverage_path, coverage)
+    coverage_diff = compare_coverage(
+        previous_coverage,
+        coverage,
+        baseline_status=coverage_baseline_status,
+        baseline_error=coverage_baseline_error,
+    )
+    write_coverage_diff(coverage_diff_path, coverage_diff)
     emit_all(
         catalog,
         coverage,
@@ -245,9 +263,11 @@ def _build(args: argparse.Namespace) -> int:
         "excluded_sources": excluded_sources,
         "adopted_domains": adopted_count,
         "summary": coverage["summary"],
+        "coverage_diff": compact_coverage_diff(coverage_diff),
         "outputs": {
             "catalog": catalog_path,
             "coverage": coverage_path,
+            "coverage_diff": coverage_diff_path,
             "lock": os.path.join(args.out, "lock.json"),
         },
     }

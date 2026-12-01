@@ -83,7 +83,12 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
    canaries, current status streaks, rollback outcomes, source attribution, and
    limited-evidence events are facts from prior verified applies. If a deeper
    view is needed, run the read-only `ai-rulec runtime-trends --json` command
-   instead of reading `runtime-history.jsonl` directly.
+   instead of reading `runtime-history.jsonl` directly. Use
+   `build.coverage_diff` as compact catalog-change memory: it reports service
+   additions/removals and per-service coverage-count changes without domain values. Do not
+   read the full `coverage-diff.json` artifact directly unless the user
+   explicitly agrees to expose detailed catalog-change data; removed entries
+   can include hosts originally learned from local traffic.
 
 2. If the user only asked for diagnosis, explain the relevant fields from the
    context. Do not invent missing state, node names, or secret material.
@@ -203,6 +208,8 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
 - `auto_switch_risk` is a fact about the current egress; whether it is a
   violation depends on the service's `egress_policy.stability`. A primary
   DIRECT hop is governed separately by `egress_policy.direct`.
+- `build.coverage_diff` alerts are deterministic facts about consecutive build
+  artifacts, not proof of why upstream or local catalog inputs changed.
 - `required` services must not use `url-test`, `fallback`, or `load-balance`
   groups. `preferred` services may produce warnings. `optional` services may
   deliberately use automatic switching. `direct: forbid` is the conservative

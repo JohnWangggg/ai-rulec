@@ -25,6 +25,7 @@
 `ai-rulec` 把这些自动化：
 
 - 🔧 **编译**：聚合清洗 7 个开源规则源（v2fly、Loyalsoldier、blackmatrix7…），按服务拆分，一份数据同时输出 mihomo / sing-box / Surge / Tower / FlClash 覆写五套产物
+- 🧾 **目录变更审计**：每次 build 自动对比上一版 `coverage.json` 并写入POSIX 平台 0600 的 `coverage-diff.json`；上游或本地目录导致服务消失、域名清零时，`verify` 与 agent-context 能看到确定性 warning/摘要
 - 🛡️ **看护**：后台监控配置文件，订阅更新冲掉 `AI-*` 组就自动补回；写入前用内核校验（`mihomo -t` / `sing-box check`），自动备份，可一键 `rollback`
 - 🩺 **一致性审计**（`health --consistency`）：同一服务多域名分别抓出口 IP，偏离域名直接点名——这是**漏分流规则的铁证**，也是本项目独有的检测（竞对检测工具都是浏览器视角，看不到 CLI agent 的出口）
 - 🔍 **漏网学习**（`learn`）：watch 采样 mihomo `/connections`，把走了 DIRECT/MATCH 的疑似 AI 域名攒成候选清单——把「看连接日志手动补域名」这件苦差自动化
@@ -41,6 +42,7 @@
 | | VPSDance/ai-proxy-rules（793★） | 网页版环境检测（claude-check 等） | **ai-rulec** |
 |---|---|---|---|
 | 规则数据 | 静态聚合，每日同步 | — | 编译时本地聚合 + 清洗 + 探针 |
+| 上游/目录覆盖变化审计 | ✗ | ✗ | ✓ 连续 build coverage diff + verify warning |
 | 订阅覆盖后补回 | ✗ | ✗ | ✓ watch 自动重放 |
 | 多格式产物 | 有，质量参差（见上游 issues） | — | 5 种格式 + 内核校验 + verify 自洽检查 |
 | 出口一致性审计 | ✗ | 仅浏览器视角 | ✓ **CLI agent 视角**，按服务逐域比对 |
@@ -95,11 +97,11 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 | 命令 | 作用 | 关键开关 |
 |---|---|---|
-| `build` | 生成 catalog、coverage、每服务 provider、各格式产物 | `--pack ai\|dev\|all`、`--formats`、`--probe`、`--asn-mode` |
+| `build` | 生成 catalog、coverage、coverage-diff、每服务 provider、各格式产物 | `--pack ai\|dev\|all`、`--formats`、`--probe`、`--asn-mode` |
 | `apply` | 合并进真实 profile：备份、内核验证、原子写 | `--dry-run`、`--verify-runtime`、`--auto-rollback`、`--map openai=手动选择` |
 | `watch` | 轮询重放丢失的 AI 组、修 provider 缓存、周期健康检查 | `--once`、`--health`、`--interval` |
 | `status` / `doctor` / `rollback` | 只读状态 / 修复缓存 / 一键恢复 | `--health`、`--meta`、`--fix`、`--list` |
-| `verify` | 产物自洽校验 + 危险出口组检测 | `--out` |
+| `verify` | 产物自洽校验 + 危险出口组 / coverage diff 检测 | `--out` |
 | `health` | agent 连通性；`--consistency` 一致性审计 | `--compare`、`--proxy auto` |
 | `learn` | 查看连接采样学到的漏网域名候选 | `--json`、`--snippet` |
 | `agent-init` | 生成 Claude Code / Codex / Gemini CLI 的控制平面接入说明 | `--for`、`--output`、`--force` |

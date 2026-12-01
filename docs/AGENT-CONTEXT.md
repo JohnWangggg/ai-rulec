@@ -23,7 +23,7 @@ ai-rulec agent-context --latest --include-learned-domains
 | `schema_version` / `kind` | 固定为 `1` / `ai-rulec-agent-context` |
 | `system` | OS、架构、Python 版本 |
 | `profile` | 当前 profile 的计数、client、生成服务组、每服务 egress、危险出口、warning/error |
-| `build` | 当前 build/out、catalog/coverage/meta 的存在性、时间、服务列表和计数 |
+| `build` | 当前 build/out、catalog/coverage/meta 的存在性、时间、服务列表和计数；`coverage_diff` 是连续 build 覆盖变化的紧凑摘要 |
 | `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 历史/趋势与 agent-plan 审计摘要 |
 | `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
 | `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
@@ -51,6 +51,8 @@ ai-rulec agent-context --latest --include-learned-domains
 
 `egress_policy` 来自服务目录编译结果：`stability` 为 `required` 表示默认的稳定性硬要求，`preferred` 表示倾向固定出口，`optional` 表示明确允许自动切换；`direct` 为 `forbid` 表示默认禁止用 DIRECT 绕过受管代理路径，`warn` 只允许 warning 后显式直连，`allow` 是目录作者的明确 opt-in。`auto_switch_risk` 是事实层面信号：当前直接 egress/fallback 是否引用自动切换组；`egress_policy_reasons` 给出机器可读原因（当前为 `auto-switch` / `direct`），`egress_policy_violation` 是这些原因是否非空的策略判断。因此 optional 服务可能同时是 `auto_switch_risk: true` 与 `egress_policy_violation: false`；主 egress 为 DIRECT 的服务则通常会有 `direct` violation，除非目录明确允许。`build.meta.egress_policies` 同时给出本次 build 编译出的完整服务策略表。agent 应该用这些字段选择 `agent-plan` 的 mapping/target，而不是重新发明一套硬编码规则。
 
+`build.coverage_diff` 是连续两次 build 的目录覆盖变化摘要：baseline 状态、服务新增/删除/变化计数、各服务 domain/process/ASN/CIDR/source 增删计数（不含具体值），以及 `service_removed` / `service_lost_all_domains` 这类确定性 alert。它故意不包含具体域名、进程、ASN 或 CIDR；完整 `coverage-diff.json` 可能保留曾被 adopt 的学习 host，属于POSIX 平台 0600 审计 artifact，agent 不应绕过这个 compact 字段直接读取，除非用户明确同意暴露详细目录变化数据。
+
 ## runtime.trends
 
 `runtime.trends` 是对 `runtime-history.jsonl` 的确定性聚合，schema 与 `ai-rulec runtime-trends` 相同。它只汇总最近有界窗口内的 `verified-apply` 事实，不做主观评分：
@@ -74,6 +76,7 @@ ai-rulec agent-context --latest --include-learned-domains
 - 不输出完整 `processPath`
 - 不输出 runtime probe URL 或 backup 文件路径
 - learned domain 属于用户流量元数据，默认只给计数和服务归因；明确 `--include-learned-domains` 才输出域名与进程 basename
+- `coverage_diff` 只输出计数与 service alert，不输出完整 diff 中可能保留的域名/进程值
 - `egress_policy.notes` 是服务目录作者写入的单行说明；它会原样进入上下文，目录中不应写节点名、账号、内网地址或凭证
 - proxy URL 中如含 userinfo，输出前会脱敏
 

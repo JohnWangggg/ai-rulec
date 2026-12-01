@@ -8,6 +8,8 @@ from typing import Any
 import yaml
 
 from . import defaults, platforms
+from .coverage_diff import compact_summary as compact_coverage_diff
+from .coverage_diff import diff_path_for_out
 from .egress import (
     egress_policies_from_coverage,
     egress_policies_from_meta,
@@ -446,13 +448,54 @@ def _collect_warnings(
         warnings.append(f"stale sources: {', '.join(stale)}")
 
 
+def _collect_coverage_diff_warnings(
+    outdir: str, warnings: list[str], checks: dict[str, Any]
+) -> None:
+    path = diff_path_for_out(outdir)
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, encoding="utf-8") as fh:
+            diff = json.load(fh)
+    except (OSError, ValueError) as exc:
+        checks["coverage_diff"] = {"status": "invalid"}
+        warnings.append(f"coverage-diff.json unreadable: {exc}")
+        return
+    if (
+        not isinstance(diff, dict)
+        or diff.get("kind") != "ai-rulec-coverage-diff"
+        or diff.get("schema_version") != 1
+    ):
+        checks["coverage_diff"] = {"status": "invalid"}
+        warnings.append("coverage-diff.json is not an ai-rulec coverage diff")
+        return
+    checks["coverage_diff"] = compact_coverage_diff(diff)
+    baseline = diff.get("baseline") if isinstance(diff.get("baseline"), dict) else {}
+    if baseline.get("status") == "invalid":
+        warnings.append("coverage diff: previous coverage.json was invalid; no comparison performed")
+    alerts = diff.get("alerts") if isinstance(diff.get("alerts"), list) else []
+    for alert in alerts:
+        if not isinstance(alert, dict):
+            continue
+        service = str(alert.get("service") or "unknown")
+        alert_type = str(alert.get("type") or "unknown")
+        if alert_type == "service_removed":
+            warnings.append(f"coverage diff: service removed from catalog: {service}")
+        elif alert_type == "service_lost_all_domains":
+            warnings.append(f"coverage diff: service lost all domains: {service}")
+        else:
+            warnings.append(f"coverage diff alert {alert_type}: {service}")
+
+
 def _mihomo_less_report(
     errors: list[str],
     warnings: list[str],
     checks: dict[str, Any],
     coverage: dict[str, Any],
     probes: dict[str, Any] | None,
+    outdir: str,
 ) -> dict[str, Any]:
+    _collect_coverage_diff_warnings(outdir, warnings, checks)
     _collect_warnings(coverage, probes, warnings, checks)
     return {
         "ok": not errors,
@@ -495,7 +538,7 @@ def verify_outputs(
     if "flclash" in formats:
         _verify_flclash(outdir, errors, checks)
     if "mihomo" not in formats:
-        return _mihomo_less_report(errors, warnings, checks, coverage, probes)
+        return _mihomo_less_report(errors, warnings, checks, coverage, probes, outdir)
 
     if not os.path.exists(meta_path):
         errors.append("missing mihomo-meta.yaml")
@@ -618,6 +661,7 @@ def verify_outputs(
     if missing_groups:
         errors.append(f"missing proxy-groups: {', '.join(sorted(missing_groups))}")
 
+    _collect_coverage_diff_warnings(outdir, warnings, checks)
     _collect_warnings(coverage, probes, warnings, checks)
 
     mihomo, mihomo_hint = mihomo_binary()
