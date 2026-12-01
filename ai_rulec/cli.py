@@ -29,7 +29,7 @@ from .adopt import (
     load_adoptions,
     merge_adopted_services,
 )
-from .catalog import build_catalog
+from .catalog import build_catalog, curation_compact
 from .coverage_diff import (
     compact_summary as compact_coverage_diff,
     compare_coverage,
@@ -264,6 +264,9 @@ def _build(args: argparse.Namespace) -> int:
         "adopted_domains": adopted_count,
         "summary": coverage["summary"],
         "coverage_diff": compact_coverage_diff(coverage_diff),
+        "curation_conflicts": curation_compact(
+            (coverage.get("conflicts") or {}).get("curation") or {}
+        ),
         "outputs": {
             "catalog": catalog_path,
             "coverage": coverage_path,

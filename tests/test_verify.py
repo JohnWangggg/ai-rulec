@@ -223,3 +223,75 @@ class SingboxOutboundTypeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CurationWarningTests(unittest.TestCase):
+    """verify surfaces curation self-consistency bugs as count-only warnings."""
+
+    def _run(self, curation: dict) -> tuple[list[str], dict]:
+        from ai_rulec.verify import _collect_warnings
+
+        warnings: list[str] = []
+        checks: dict = {}
+        coverage = {
+            "summary": {},
+            "conflicts": {"curation": curation},
+        }
+        _collect_warnings(coverage, None, warnings, checks)
+        return warnings, checks
+
+    def test_duplicate_known_domains_warns_with_count_only(self) -> None:
+        warnings, checks = self._run(
+            {
+                "duplicate_known_domains": {"dup.example.com": ["a", "b"]},
+                "shared_apex_overclaims": {},
+                "alias_collisions": {},
+            }
+        )
+        self.assertTrue(any("duplicate known_domains: 1" in w for w in warnings))
+        self.assertFalse(any("dup.example.com" in w for w in warnings))
+        self.assertEqual(checks["curation"]["duplicate_known_domains"], 1)
+
+    def test_shared_apex_overclaim_warns(self) -> None:
+        warnings, _ = self._run(
+            {
+                "duplicate_known_domains": {},
+                "shared_apex_overclaims": {"sentry.io": "alpha"},
+                "alias_collisions": {},
+            }
+        )
+        self.assertTrue(any("shared-apex overclaims: 1" in w for w in warnings))
+
+    def test_alias_collision_warns(self) -> None:
+        warnings, _ = self._run(
+            {
+                "duplicate_known_domains": {},
+                "shared_apex_overclaims": {},
+                "alias_collisions": {"copilot": ["copilot", "other"]},
+            }
+        )
+        self.assertTrue(any("alias collisions: 1" in w for w in warnings))
+
+    def test_clean_curation_produces_no_warnings(self) -> None:
+        warnings, checks = self._run(
+            {
+                "duplicate_known_domains": {},
+                "shared_apex_overclaims": {},
+                "alias_collisions": {},
+            }
+        )
+        self.assertFalse(any("curation" in w for w in warnings))
+        self.assertEqual(
+            checks["curation"],
+            {
+                "duplicate_known_domains": 0,
+                "shared_apex_overclaims": 0,
+                "alias_collisions": 0,
+            },
+        )
+
+    def test_missing_curation_section_is_tolerated(self) -> None:
+        # coverage.json written by an older ai-rulec has no curation key.
+        warnings, checks = self._run({})
+        self.assertFalse(any("curation" in w for w in warnings))
+        self.assertIn("curation", checks)

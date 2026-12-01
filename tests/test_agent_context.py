@@ -174,6 +174,30 @@ class AgentContextTests(unittest.TestCase):
             self.assertEqual(section["alerts"][0]["service"], "openai")
             self.assertNotIn("removed-host.example", json.dumps(section))
 
+    def test_build_curation_conflicts_are_compact_counts_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile, out, meta = make_layout(root)
+            coverage = json.loads((out / "coverage.json").read_text(encoding="utf-8"))
+            coverage["conflicts"] = {
+                "curation": {
+                    "duplicate_known_domains": {"adopted-host.example": ["openai", "copilot"]},
+                    "shared_apex_overclaims": {"sentry.io": "openai"},
+                    "alias_collisions": {},
+                }
+            }
+            (out / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
+
+            context = build_agent_context(profile, out=out, meta=meta)
+            curation = context["build"]["coverage"]["curation_conflicts"]
+
+            self.assertEqual(curation["duplicate_known_domains"], 1)
+            self.assertEqual(curation["shared_apex_overclaims"], 1)
+            self.assertEqual(curation["alias_collisions"], 0)
+            rendered = json.dumps(context["build"]["coverage"])
+            self.assertNotIn("adopted-host.example", rendered)
+            self.assertNotIn("sentry.io", rendered)
+
     def test_direct_primary_egress_is_policy_violation_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

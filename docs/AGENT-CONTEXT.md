@@ -53,6 +53,8 @@ ai-rulec agent-context --latest --include-learned-domains
 
 `build.coverage_diff` 是连续两次 build 的目录覆盖变化摘要：baseline 状态、服务新增/删除/变化计数、各服务 domain/process/ASN/CIDR/source 增删计数（不含具体值），以及 `service_removed` / `service_lost_all_domains` 这类确定性 alert。它故意不包含具体域名、进程、ASN 或 CIDR；完整 `coverage-diff.json` 可能保留曾被 adopt 的学习 host，属于POSIX 平台 0600 审计 artifact，agent 不应绕过这个 compact 字段直接读取，除非用户明确同意暴露详细目录变化数据。
 
+`build.coverage.curation_conflicts` 是目录自洽审计的纯计数摘要：`duplicate_known_domains`（同一 host 被多个服务策展）、`shared_apex_overclaims`（策展共享基础设施 apex）、`alias_collisions`（alias 被多个服务声明）。三类都是确定性 bug，agent 应把计数报告给用户并指向本地 `coverage.json` 的 `conflicts.curation`；具体 host/alias 值不要贴进对话，除非用户明确要求，因为 adopted host 可能来自本机流量。
+
 ## runtime.trends
 
 `runtime.trends` 是对 `runtime-history.jsonl` 的确定性聚合，schema 与 `ai-rulec runtime-trends` 相同。它只汇总最近有界窗口内的 `verified-apply` 事实，不做主观评分：

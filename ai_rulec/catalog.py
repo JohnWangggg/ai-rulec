@@ -88,6 +88,63 @@ def _is_stale(source: str, source_meta: dict[str, Any]) -> bool:
     return any(bool(item.get("stale")) for item in files.values())
 
 
+def _curation_conflicts(services: dict[str, Any]) -> dict[str, Any]:
+    """Deterministic self-consistency bugs in the curated service catalog.
+
+    Unlike multi-service or hint/domain overlaps (which are often legitimate
+    ecosystem sharing, e.g. Copilot running on GitHub infrastructure), these
+    findings have no valid interpretation: attribution silently depends on
+    iteration order, or the curation claims shared infrastructure outright.
+    Values stay inside coverage.json because adopted (traffic-derived) hosts
+    merge into known_domains at build time.
+    """
+    domain_owners: dict[str, set[str]] = defaultdict(set)
+    apex_overclaims: dict[str, str] = {}
+    for key, cfg in services.items():
+        for domain in cfg.get("known_domains", []) or []:
+            host = str(domain).lower().strip(".")
+            if not host:
+                continue
+            domain_owners[host].add(key)
+            if is_shared_apex(host):
+                apex_overclaims.setdefault(host, key)
+    alias_owners: dict[str, set[str]] = defaultdict(set)
+    for key, cfg in services.items():
+        for alias in [key, *(cfg.get("aliases", []) or [])]:
+            normalized = str(alias).lower().strip()
+            if normalized:
+                alias_owners[normalized].add(key)
+    return {
+        "duplicate_known_domains": {
+            host: sorted(owners)
+            for host, owners in sorted(domain_owners.items())
+            if len(owners) > 1
+        },
+        "shared_apex_overclaims": dict(sorted(apex_overclaims.items())),
+        "alias_collisions": {
+            alias: sorted(owners)
+            for alias, owners in sorted(alias_owners.items())
+            if len(owners) > 1
+        },
+    }
+
+
+def curation_compact(curation: dict[str, Any]) -> dict[str, int]:
+    """Count-only summary of curation conflicts for reports and agent context.
+
+    The hosts/aliases themselves stay inside coverage.json: adopted
+    (traffic-derived) hosts merge into known_domains, so values are not
+    safe to expose on agent-facing surfaces.
+    """
+    if not isinstance(curation, dict):
+        curation = {}
+    return {
+        "duplicate_known_domains": len(curation.get("duplicate_known_domains") or {}),
+        "shared_apex_overclaims": len(curation.get("shared_apex_overclaims") or {}),
+        "alias_collisions": len(curation.get("alias_collisions") or {}),
+    }
+
+
 def build_catalog(
     rules: list[Rule],
     services: dict[str, Any],
@@ -465,6 +522,7 @@ def build_catalog(
             "processes": unknown_processes,
             "ip_asns": unknown_asns,
         },
+        "curation": _curation_conflicts(services),
     }
 
     probe_counts = Counter(

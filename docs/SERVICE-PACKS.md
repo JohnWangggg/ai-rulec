@@ -60,6 +60,18 @@ services:
 
 `known_domains` 仍是人工策展的权威目录。`agent-plan adopt-learned` 不会编辑这些 YAML；它把已验证采纳的精确 host 写入 build 目录的 `adopted-domains.json`，后续 `build` 在内存中把该 overlay 合并进对应现有 service 的 `known_domains`，再按同一条 catalog/emit 链编译。overlay 不能创建新 service/pack，不能放宽到 apex，也不能替代人工审查是否应该长期迁入 YAML。
 
+### curation 自洽性约束
+
+`build` 会对服务目录本身做确定性自洽审计，结果写入 `coverage.json` 的 `conflicts.curation`，`verify` 按计数 warning、build JSON 报告与 `agent-context` 只暴露计数。三类 finding 都没有合法解释（与 copilot/openai 这类生态基础设施共享造成的 `multi_service` / `hint_domain_mismatch` 有本质区别，后者是固有歧义，不作为 curation 违规）：
+
+| finding | 含义 | 为什么一定是 bug |
+|---|---|---|
+| `duplicate_known_domains` | 同一个规范化 host 出现在多个服务的 `known_domains` | 归属取决于迭代顺序，路由只会命中一个服务，另一条的策展意图静默丢失 |
+| `shared_apex_overclaims` | 策展了共享基础设施 apex（如 `sentry.io`） | 会把所有无关租户的流量都划进该服务；租户级 host（如 `o1.ingest.sentry.io`）才是合法策展 |
+| `alias_collisions` | 同一个 alias（含服务 id 本身）被多个服务声明 | 来源匹配与用户输入归一化结果不确定 |
+
+已知有意为之的重复不算冲突：同一个进程名可以属于多个服务（`git` 同时服务 github/gitlab），alias 在同一服务内重复无害。curation 值可能包含经 adopt 进入 `known_domains` 的学习 host，因此具体 host/alias 只留在本地 `coverage.json`，agent 面向的表面只给计数。
+
 ### 服务级 egress policy
 
 `egress_policy` v2 的原则是：**只把 ai-rulec 能在本地验证的维度变成 hard rule**；无法可靠验证的风险维度只能写成 advisory/notes，不能伪装成已经执行的机器策略。当前 hard-verifiable 子集有两个静态可判定维度：长会话中途换出口 IP（`stability`）与是否允许绕过代理直连（`direct`）。

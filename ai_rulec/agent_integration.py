@@ -89,6 +89,12 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
    read the full `coverage-diff.json` artifact directly unless the user
    explicitly agrees to expose detailed catalog-change data; removed entries
    can include hosts originally learned from local traffic.
+   `build.coverage.curation_conflicts` is count-only evidence of deterministic
+   catalog bugs (duplicate curated hosts, shared-apex overclaims, alias
+   collisions). Report the counts to the user and point them at
+   `coverage.json` `conflicts.curation` for the values; do not paste host
+   values into chat unless the user asks, since adopted hosts can be
+   traffic-derived.
 
 2. If the user only asked for diagnosis, explain the relevant fields from the
    context. Do not invent missing state, node names, or secret material.

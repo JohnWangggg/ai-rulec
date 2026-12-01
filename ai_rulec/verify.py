@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 
 from . import defaults, platforms
+from .catalog import curation_compact
 from .coverage_diff import compact_summary as compact_coverage_diff
 from .coverage_diff import diff_path_for_out
 from .egress import (
@@ -446,6 +447,28 @@ def _collect_warnings(
     stale = coverage.get("summary", {}).get("stale_sources", [])
     if stale:
         warnings.append(f"stale sources: {', '.join(stale)}")
+
+    curation = conflicts.get("curation", {})
+    if isinstance(curation, dict):
+        checks["curation"] = curation_compact(curation)
+        duplicates = curation.get("duplicate_known_domains") or {}
+        if duplicates:
+            warnings.append(
+                f"curation duplicate known_domains: {len(duplicates)} host(s) "
+                "claimed by multiple services (see coverage.json conflicts.curation)"
+            )
+        overclaims = curation.get("shared_apex_overclaims") or {}
+        if overclaims:
+            warnings.append(
+                f"curation shared-apex overclaims: {len(overclaims)} host(s) "
+                "(curating shared infrastructure claims unrelated tenants)"
+            )
+        collisions = curation.get("alias_collisions") or {}
+        if collisions:
+            warnings.append(
+                f"curation alias collisions: {len(collisions)} alias(es) "
+                "claimed by multiple services (attribution is ambiguous)"
+            )
 
 
 def _collect_coverage_diff_warnings(

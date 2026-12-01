@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
+from .catalog import curation_compact
 from .coverage_diff import compact_summary as compact_coverage_diff
 from .coverage_diff import diff_path_for_out
 from .egress import egress_policies_from_meta, egress_policy_for, load_egress_policies
@@ -278,6 +279,9 @@ def _build_section(out: Path, meta_path: Path) -> dict[str, Any]:
                 "generated_at": coverage.get("generated_at"),
                 "summary": coverage.get("summary") or {},
                 "services": sorted(str(name) for name in services),
+                "curation_conflicts": curation_compact(
+                    (coverage.get("conflicts") or {}).get("curation") or {}
+                ),
             }
         )
     if meta_path.is_file():

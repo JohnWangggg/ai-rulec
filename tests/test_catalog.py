@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 import yaml
 
-from ai_rulec.catalog import build_catalog
+from ai_rulec.catalog import build_catalog, curation_compact
 from ai_rulec.emit import emit_all
 from ai_rulec.models import Rule
 
@@ -371,4 +372,99 @@ class CuratedSeedTests(unittest.TestCase):
                 "RULE-SET,gitlab,AI-gitlab",
                 "MATCH,DIRECT",
             ],
+        )
+
+
+class CurationConflictTests(unittest.TestCase):
+    """Curation self-consistency: deterministic catalog bugs with no valid
+    interpretation, distinct from legitimate ecosystem overlaps."""
+
+    def test_duplicate_known_domain_across_services_is_flagged(self) -> None:
+        services = {
+            "alpha": {"aliases": [], "known_domains": ["dup.example.com", "alpha.com"]},
+            "beta": {"aliases": [], "known_domains":["dup.example.com", "beta.com"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        curation = coverage["conflicts"]["curation"]
+        self.assertEqual(
+            curation["duplicate_known_domains"],
+            {"dup.example.com": ["alpha", "beta"]},
+        )
+
+    def test_same_service_duplicate_is_not_a_conflict(self) -> None:
+        services = {
+            "alpha": {"aliases": [], "known_domains": ["alpha.com", "alpha.com"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        self.assertEqual(
+            coverage["conflicts"]["curation"]["duplicate_known_domains"], {}
+        )
+
+    def test_shared_apex_overclaim_is_flagged(self) -> None:
+        services = {
+            "alpha": {"aliases": [], "known_domains": ["sentry.io"]},
+            "beta": {"aliases": [], "known_domains": ["o1.ingest.sentry.io"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        curation = coverage["conflicts"]["curation"]
+        # Curating the bare apex claims every tenant of the shared infrastructure.
+        self.assertEqual(curation["shared_apex_overclaims"], {"sentry.io": "alpha"})
+        # A tenant-specific host under the shared apex is the documented use.
+        self.assertNotIn("o1.ingest.sentry.io", curation["shared_apex_overclaims"])
+
+    def test_alias_collision_across_services_is_flagged(self) -> None:
+        services = {
+            "alpha": {"aliases": ["shared-alias"]},
+            "beta": {"aliases": ["shared-alias"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        self.assertEqual(
+            coverage["conflicts"]["curation"]["alias_collisions"],
+            {"shared-alias": ["alpha", "beta"]},
+        )
+
+    def test_service_id_colliding_with_another_services_alias_is_flagged(self) -> None:
+        services = {
+            "copilot": {"aliases": ["github-copilot"]},
+            "other": {"aliases": ["copilot"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        self.assertEqual(
+            coverage["conflicts"]["curation"]["alias_collisions"],
+            {"copilot": ["copilot", "other"]},
+        )
+
+    def test_clean_catalog_has_no_curation_conflicts(self) -> None:
+        _, coverage = build_catalog([], SERVICES, {})
+        curation = coverage["conflicts"]["curation"]
+        self.assertEqual(curation["duplicate_known_domains"], {})
+        self.assertEqual(curation["shared_apex_overclaims"], {})
+        self.assertEqual(curation["alias_collisions"], {})
+
+    def test_compact_counts_only_expose_counts(self) -> None:
+        services = {
+            "alpha": {"aliases": ["shared-alias"], "known_domains": ["dup.example.com"]},
+            "beta": {"aliases": ["shared-alias"], "known_domains": ["dup.example.com"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        compact = curation_compact(coverage["conflicts"]["curation"])
+        self.assertEqual(
+            compact,
+            {
+                "duplicate_known_domains": 1,
+                "shared_apex_overclaims": 0,
+                "alias_collisions": 1,
+            },
+        )
+        self.assertNotIn("dup.example.com", json.dumps(compact))
+
+    def test_normalization_applies_before_comparison(self) -> None:
+        services = {
+            "alpha": {"aliases": [], "known_domains": ["Dup.Example.com."]},
+            "beta": {"aliases": [], "known_domains": ["dup.example.com"]},
+        }
+        _, coverage = build_catalog([], services, {})
+        self.assertEqual(
+            coverage["conflicts"]["curation"]["duplicate_known_domains"],
+            {"dup.example.com": ["alpha", "beta"]},
         )
