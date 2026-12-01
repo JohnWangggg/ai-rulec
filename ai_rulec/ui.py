@@ -29,6 +29,7 @@ from . import learn, paths
 from .egress import load_egress_policies
 from .profile import discover_profiles, pick_profile
 from .runtime_check import HISTORY_FILE
+from .runtime_trends import load_trends, read_verified_apply_events
 from .status import profile_status
 
 HEALTH_TTL = 60.0
@@ -165,46 +166,53 @@ def _health_payload(force: bool = False) -> dict[str, object]:
 def _runtime_payload(limit: int = 8) -> dict[str, object]:
     """Summarize verified-apply history without exposing probe URLs to the page."""
     path = paths.resolve_out() / HISTORY_FILE
+    trends = load_trends(path)
     if not path.is_file():
-        return {"ok": True, "missing": True, "path": str(path), "events": []}
+        return {"ok": True, "missing": True, "path": str(path), "events": [], "trends": trends}
     events: list[dict[str, object]] = []
     try:
         # History is append-only and unbounded; the panel only needs a bounded tail.
-        with path.open("rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            size = fh.tell()
-            fh.seek(max(0, size - 1024 * 1024), os.SEEK_SET)
-            lines = fh.read().decode("utf-8", "replace").splitlines()[-(limit * 4):]
+        raw_events = read_verified_apply_events(path, limit=limit)
     except OSError as exc:
-        return {"ok": False, "missing": False, "path": str(path), "error": str(exc), "events": []}
-    for line in reversed(lines):
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if event.get("type") != "verified-apply":
-            continue
-        regressions = event.get("regressions") or []
-        improvements = event.get("improvements") or []
-        rollback = event.get("auto_rollback") or {}
+        return {
+            "ok": False,
+            "missing": False,
+            "path": str(path),
+            "error": str(exc),
+            "events": [],
+            "trends": trends,
+        }
+    for event in raw_events:
+        regressions = event.get("regressions")
+        improvements = event.get("improvements")
+        changed = event.get("changed")
+        limitations = event.get("limitations")
+        regressions = regressions if isinstance(regressions, list) else []
+        improvements = improvements if isinstance(improvements, list) else []
+        changed = changed if isinstance(changed, list) else []
+        limitations = limitations if isinstance(limitations, list) else []
+        rollback = event.get("auto_rollback")
+        rollback = rollback if isinstance(rollback, dict) else {}
         events.append(
             {
                 "checked_at": event.get("checked_at"),
                 "status": event.get("status"),
                 "regressions": len(regressions),
-                "regression_ids": [str(item.get("id")) for item in regressions if item.get("id")],
+                "regression_ids": [
+                    str(item.get("id"))
+                    for item in regressions
+                    if isinstance(item, dict) and item.get("id")
+                ],
                 "improvements": len(improvements),
-                "changed": len(event.get("changed") or []),
-                "limitations": [str(item) for item in event.get("limitations") or []],
+                "changed": len(changed),
+                "limitations": [str(item) for item in limitations],
                 "auto_rollback": (
                     "restored" if rollback.get("ok") else "failed" if rollback else None
                 ),
                 "proxy": event.get("proxy"),
             }
         )
-        if len(events) >= limit:
-            break
-    return {"ok": True, "missing": False, "path": str(path), "events": events}
+    return {"ok": True, "missing": False, "path": str(path), "events": events, "trends": trends}
 
 
 def _learn_paths() -> tuple[Path, Path]:
@@ -381,6 +389,7 @@ padding:12px;overflow:auto;max-height:260px;font-size:12px;white-space:pre-wrap}
 
 <h3>运行时验证 <span class="pill" id="runtime-at">–</span></h3>
 <div class="sub" style="margin:2px 0 6px">「重新应用」会先采样一组有界联网冒烟检查，再对比应用前后的变化；历史保存在本机 runtime-history.jsonl。</div>
+<div class="sub" id="runtime-trends" style="margin:2px 0 8px"></div>
 <table><thead><tr><th>时间</th><th>结果</th><th>退化</th><th>改善</th><th>变化</th><th>回滚</th></tr></thead><tbody id="runtime"></tbody></table>
 
 <h3>学习候选 <span class="pill" id="learn-at">–</span></h3>
@@ -446,10 +455,29 @@ async function loadRuntime() {
   const items = d.events || [];
   if (d.missing) {
     $('runtime-at').textContent = '尚无数据';
+    $('runtime-trends').textContent = '';
     $('runtime').innerHTML = '<tr><td colspan="6" style="color:var(--muted)">还没有运行时验证记录；点击「重新应用」后自动生成。</td></tr>';
     return;
   }
   const latest = items[0] || {};
+  const trends = d.trends || {};
+  const counts = trends.status_counts || {};
+  const countText = Object.entries(counts).map(([name, value]) => `${name} ${value}`).join(' / ');
+  const repeated = ((trends.regressions || {}).repeated || []).map((item) => `${item.id}×${item.count}`).join(', ');
+  const rollback = trends.auto_rollback || {};
+  const sources = trends.sources || {};
+  const sourceText = Object.entries(sources).map(([name, value]) => `${name} ${value}`).join(' / ');
+  const trendParts = [
+    countText || '–',
+    `连续 ${trends.current_streak?.status || '–'} × ${trends.current_streak?.events || 0}`,
+    `回滚 ${rollback.restored || 0} 成功 / ${rollback.failed || 0} 失败`,
+    `证据受限 ${(trends.limitations || {}).events || 0}`,
+  ];
+  if (sourceText) trendParts.push(`来源 ${sourceText}`);
+  if (repeated) trendParts.push(`重复退化 ${repeated}`);
+  $('runtime-trends').textContent = (trends.window || {}).events
+    ? `趋势：${trendParts.join('；')}`
+    : '';
   $('runtime-at').textContent = items.length ? `${latest.status || '–'} / ${items.length} 次` : '暂无记录';
   $('runtime').innerHTML = items.map((e) => {
     const ids = (e.regression_ids || []).join(', ');

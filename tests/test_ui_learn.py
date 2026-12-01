@@ -235,6 +235,10 @@ class UiLearnApiTests(unittest.TestCase):
         self.assertEqual(data["events"][0]["regression_ids"], ["intranet"])
         self.assertEqual(data["events"][0]["auto_rollback"], "restored")
         self.assertEqual(len(data["events"]), 2)
+        self.assertEqual(data["trends"]["kind"], "ai-rulec-runtime-trends")
+        self.assertEqual(data["trends"]["status_counts"], {"fail": 1, "ok": 1})
+        self.assertEqual(data["trends"]["latest"]["status"], "fail")
+        self.assertEqual(data["trends"]["regressions"]["total"], 1)
         self.assertNotIn(secretish_url, json.dumps(data))
 
 

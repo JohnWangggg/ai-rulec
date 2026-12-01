@@ -105,6 +105,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `agent-init` | 生成 Claude Code / Codex / Gemini CLI 的控制平面接入说明 | `--for`、`--output`、`--force` |
 | `agent-context` | 给本地 AI agent 的只读脱敏控制平面上下文 | `--latest`、`--refresh-health`、`--include-learned-domains` |
 | `agent-plan` | 校验/执行本地 AI 提交的狭窄 JSON 变更计划 | `validate`、`execute`、`--dry-run`、`--yes` |
+| `runtime-trends` | 汇总 verified apply 历史为确定性的长期运行趋势 | `--out`、`--meta`、`--limit`、`--json` |
 | `devprobe` | dev pack 服务端点探测（GitHub/npm/PyPI/Docker/HF…） | `--pack dev` |
 | `singbox` / `singbox-watch` / `surge` | 对应客户端的配置补丁与看护 | `--dry-run` |
 | `service` | 后台看护服务（launchd / systemd user / 计划任务） | `install` / `status` / `uninstall` |
@@ -144,6 +145,18 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 
 这不是账号安全证明，也不是全量网络审计；它是小而快的回归证据层，专门避免「AI/脚本改完配置，当时能开 Claude，回头发现普通网络被搞坏」。
 
+### 运行时趋势（`runtime-trends`）
+
+`runtime-history.jsonl` 是原始证据，`runtime-trends` 把它压缩成确定性的长期记忆：
+
+```bash
+ai-rulec runtime-trends
+ai-rulec runtime-trends --limit 50 --json
+ai-rulec runtime-trends --out /path/to/out
+```
+
+v1 不做主观评分，只聚合事实：最近状态与当前连续状态、ok/warning/fail 计数、regression/improvement/changed 总数、重复退化的 canary、证据受限事件、auto-rollback 尝试/成功/失败，以及 manual 与 agent-plan 来源归因。`--limit` 限制在 1-200，历史文件只读取尾部，避免长期运行后无界扫描；输出不包含 probe URL，只保留检查 id。相同趋势也进入 `agent-context.runtime.trends` 和本地控制台运行时面板，供 agent 判断「这次问题是不是反复出现」。
+
 ### 本地 AI 控制平面上下文（`agent-context`）
 
 如果你让 Claude Code / Codex / Gemini CLI 参与网络排障，不要让它们各自重新翻订阅、profile、备份和连接日志。`agent-context` 提供一条只读、稳定 schema、默认脱敏的标准入口：
@@ -154,7 +167,7 @@ ai-rulec agent-context --latest --refresh-health
 ai-rulec agent-context --latest --include-learned-domains
 ```
 
-默认不主动请求外部网络；`--refresh-health` 才会探测 agent 端点/CLI。schema v1 包含 system/profile/build/runtime/health/learn/capabilities/safety_rules：agent 能看到每个生成服务组当前走哪类出口、编译后的 egress policy、是否存在与策略冲突的 url-test/fallback 风险、watch/provider cache/backup/verified-apply/agent-plan 历史摘要，以及各 AI CLI 的代理行为知识库。
+默认不主动请求外部网络；`--refresh-health` 才会探测 agent 端点/CLI。schema v1 包含 system/profile/build/runtime/health/learn/capabilities/safety_rules：agent 能看到每个生成服务组当前走哪类出口、编译后的 egress policy、是否存在与策略冲突的 url-test/fallback 风险、watch/provider cache/backup/verified-apply 趋势与 agent-plan 历史摘要，以及各 AI CLI 的代理行为知识库。
 
 脱敏边界是功能的一部分：home 路径折叠为 `~`，不输出 controller secret、订阅 URL、节点 server/节点名、完整 processPath、runtime probe URL 或 backup 路径；学习到的域名属于用户流量元数据，默认只给计数与服务归因，必须显式 `--include-learned-domains` 才输出。
 

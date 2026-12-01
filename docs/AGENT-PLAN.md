@@ -85,7 +85,7 @@ egress 校验故意收窄：
 - 不输出具体 backup 文件路径，也不输出精确 rollback shell 命令；YAML/mihomo 等多行解析或校验错误只保留首行/位置摘要，不回显可能包含节点名或 secret 的 profile 摘录。
 - runtime 只输出状态、regression/improvement id 与计数，不输出 probe URL 或完整样本。
 - home 路径折叠为 `~`；非 home 的显式 profile 路径仍可能作为本地操作上下文出现。
-- 每次成功解析的 `execute` 调用（包括 dry-run、validation/action 失败与真实执行）都会向本地 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary、action、mapping/target、mode 与结果摘要；verified apply 还会另外向 `runtime-history.jsonl` 写入带前后样本的 `type: verified-apply` 记录，并标记 `source: agent-plan`，用于事后归因与趋势分析。两个文件都位于 meta 所在目录，POSIX 平台权限为 0600。
+- 每次成功解析的 `execute` 调用（包括 dry-run、validation/action 失败与真实执行）都会向本地 `agent-plan-history.jsonl` 追加 `type: agent-plan` 归因记录，包含 plan summary、action、mapping/target、mode 与结果摘要；verified apply 还会另外向 `runtime-history.jsonl` 写入带前后样本的 `type: verified-apply` 记录，并标记 `source: agent-plan`，用于事后归因与趋势分析；`ai-rulec runtime-trends --json` 和 `agent-context` 的 `runtime.trends` 会把这些记录聚合成重复 regression、rollback 结果和来源计数。两个文件都位于 meta 所在目录，POSIX 平台权限为 0600。
 
 这张边界不是沙箱：有 shell 权限的 agent 仍然可以绕过 ai-rulec 直接改文件。`agent-plan` 的价值在于提供一条更窄、可审计、可验证、可回滚的标准路径；harness 或用户也更容易审查一张 JSON plan，而不是审查任意 shell 片段。
 

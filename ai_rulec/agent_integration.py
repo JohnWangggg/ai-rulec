@@ -79,6 +79,12 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
    `--include-learned-domains` unless the user explicitly agrees to expose
    learned traffic metadata to you.
 
+   Use `runtime.trends` as long-term memory: repeated regression
+   canaries, current status streaks, rollback outcomes, source attribution, and
+   limited-evidence events are facts from prior verified applies. If a deeper
+   view is needed, run the read-only `ai-rulec runtime-trends --json` command
+   instead of reading `runtime-history.jsonl` directly.
+
 2. If the user only asked for diagnosis, explain the relevant fields from the
    context. Do not invent missing state, node names, or secret material.
 
@@ -134,6 +140,10 @@ subscriptions, backups, or ai-rulec state as files to edit directly.
    profile write, core reload, verified runtime checks, and automatic rollback
    on regression. If it exits nonzero after rollback, report that the plan was
    rejected by evidence; do not retry by weakening verification.
+
+   After a real mutation, reread `agent-context --latest` when explaining the
+   result. Compare the new event with `runtime.trends` instead of
+   treating one successful check as proof of long-term stability.
 
 7. For cache repair or rollback, use the corresponding narrow plan action:
 

@@ -258,6 +258,11 @@ class AgentContextTests(unittest.TestCase):
             self.assertEqual(latest["regressions"], {"count": 1, "ids": ["intranet"]})
             self.assertEqual(latest["before_checks"], {"ok": 1, "total": 1})
             self.assertEqual(latest["limitations_count"], 1)
+            trends = context["runtime"]["trends"]
+            self.assertEqual(trends["kind"], "ai-rulec-runtime-trends")
+            self.assertEqual(trends["status_counts"], {"fail": 1})
+            self.assertEqual(trends["latest"]["status"], "fail")
+            self.assertEqual(trends["regressions"]["total"], 1)
             rendered = json.dumps(context)
             self.assertNotIn("intranet.example", rendered)
             self.assertNotIn("proxy-user", rendered)
@@ -384,7 +389,9 @@ class AgentContextTests(unittest.TestCase):
             self.assertIn("safety_rules", payload)
             capabilities = payload["capabilities"]["read_only"]
             self.assertIn("ai-rulec verify", capabilities)
+            self.assertIn("ai-rulec runtime-trends --json", capabilities)
             self.assertNotIn("ai-rulec service list", capabilities)
+            self.assertTrue(payload["capabilities"]["runtime_trends"])
             self.assertTrue(payload["capabilities"]["agent_init"])
             self.assertIn(
                 "ai-rulec agent-init --for claude-code",

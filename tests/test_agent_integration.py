@@ -50,6 +50,8 @@ class AgentIntegrationRenderTests(unittest.TestCase):
         self.assertFalse(gemini.startswith("---\n"))
         self.assertFalse(generic.startswith("---\n"))
         self.assertIn("# ai-rulec control plane", generic)
+        self.assertIn("runtime.trends", generic)
+        self.assertIn("ai-rulec runtime-trends", generic)
 
     def test_invalid_target_is_user_facing(self) -> None:
         with self.assertRaisesRegex(IntegrationError, "unknown agent target"):

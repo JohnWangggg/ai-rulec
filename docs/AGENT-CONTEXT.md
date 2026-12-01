@@ -24,7 +24,7 @@ ai-rulec agent-context --latest --include-learned-domains
 | `system` | OS、架构、Python 版本 |
 | `profile` | 当前 profile 的计数、client、生成服务组、每服务 egress、危险出口、warning/error |
 | `build` | 当前 build/out、catalog/coverage/meta 的存在性、时间、服务列表和计数 |
-| `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 与 agent-plan 审计历史摘要 |
+| `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 历史/趋势与 agent-plan 审计摘要 |
 | `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
 | `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
 | `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-init` 接入模板与 `agent-plan` 的 validate/execute 入口 |
@@ -49,6 +49,19 @@ ai-rulec agent-context --latest --include-learned-domains
 如果 egress 是具体订阅节点，输出只会是 `{"type":"proxy-node","redacted":true}`，不会暴露节点名。`available_egress_groups` 只列客户端组及其类型，不列节点清单。
 
 `egress_policy` 来自服务目录编译结果：`required` 表示默认的稳定性硬要求，`preferred` 表示倾向固定出口，`optional` 表示明确允许自动切换。`auto_switch_risk` 是事实层面信号：当前直接 egress/fallback 是否引用自动切换组；`egress_policy_violation` 是策略判断：该引用是否与服务策略冲突。因此 optional 服务可能同时是 `auto_switch_risk: true` 与 `egress_policy_violation: false`。`build.meta.egress_policies` 同时给出本次 build 编译出的完整服务策略表。agent 应该用这些字段选择 `agent-plan` 的 mapping/target，而不是重新发明一套硬编码规则。
+
+## runtime.trends
+
+`runtime.trends` 是对 `runtime-history.jsonl` 的确定性聚合，schema 与 `ai-rulec runtime-trends` 相同。它只汇总最近有界窗口内的 `verified-apply` 事实，不做主观评分：
+
+- `latest` / `status_counts` / `current_streak`：最近一次结果、窗口内状态分布、当前连续状态；
+- `regressions` / `improvements` / `changed`：事件数、条目总数和按检查 id 的计数；`regressions.repeated` 列出重复退化的 canary id；
+- `limitations`：核心未 reload、reload 被禁用等“证据不足”事件计数；
+- `auto_rollback`：尝试、恢复成功、失败次数；
+- `sources`：`manual` 与 `agent-plan` 来源归因；
+- `alerts`：面向 agent 的短事实提示，例如最新失败、重复退化、回滚失败或证据不足比例过高。
+
+趋势不包含 probe URL，只保留检查 id。agent 应把它当长期记忆使用：重复 regression 比单次成功/失败更能说明方案风险。需要不同窗口时可用只读命令 `ai-rulec runtime-trends --limit N --json`，不要直接读取或解析原始 history 文件。
 
 ## 脱敏边界
 
@@ -82,4 +95,5 @@ agent 应遵守输出中的 `safety_rules`：
 - `health` 是主动探测命令；`agent-context` 默认不主动联网，`--refresh-health` 才把健康结果纳入同一上下文。
 - `learn` 面向人工审阅；`agent-context` 默认只暴露学习候选统计，避免 AI 无意识地扩散用户流量元数据。
 - `agent-plan` 是变更入口；`agent-context` 本身保持只读。两者配套时，AI 先读脱敏状态，再提交狭窄 JSON plan，由 ai-rulec 校验和执行。详见 [AGENT-PLAN.md](AGENT-PLAN.md)。
+- `runtime-trends` 是同一趋势摘要的独立只读入口；`agent-context` 默认带最近 20 次窗口，standalone 命令适合调整 `--limit` 或指定 `--out`/`--meta`。
 - `agent-init` 是接入入口：它把这套 context/plan 工作流渲染成 Claude Code / Codex skill、Gemini CLI context 片段或通用说明，避免每个 harness 各自重写安全边界。详见 [AGENT-INTEGRATION.md](AGENT-INTEGRATION.md)。

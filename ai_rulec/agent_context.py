@@ -26,6 +26,7 @@ from .learn import DISMISSED_FILE, LEARNED_FILE, discover_controller, load_dismi
 from .merge import AUTO_SWITCH_GROUP_TYPES, BUILTIN_TARGETS
 from .profile import list_backups, load_yaml
 from .runtime_check import history_path_for_meta, redact_url
+from .runtime_trends import load_trends
 from .status import profile_status
 
 SCHEMA_VERSION = 1
@@ -69,12 +70,22 @@ def display_path(value: object) -> str | None:
 
 
 def _redact_home_text(value: str) -> str:
-    home = str(Path.home())
-    if home and home != "/":
+    home_path = Path.home()
+    aliases = [str(home_path)]
+    try:
+        resolved = str(home_path.resolve())
+    except OSError:
+        resolved = ""
+    if resolved and resolved not in aliases:
+        aliases.append(resolved)
+    for home in sorted(aliases, key=len, reverse=True):
+        if not home or home == "/":
+            continue
         # Do not fold a suffix that merely appears inside a longer path
         # (/private/var/... when home is /var/...) or a sibling prefix
-        # (/home/<other-user> when home is /home/<user>).
-        pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(home) + r"(?![A-Za-z0-9_])")
+        # (/home/<other-user> when home is /home/<user>).  macOS commonly
+        # exposes /var as a symlink to /private/var, so both spellings matter.
+        pattern = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(home) + r"(?![A-Za-z0-9_.-])")
         value = pattern.sub("~", value)
     return value
 
@@ -431,7 +442,9 @@ def _runtime_section(
     *,
     meta_path: Path,
 ) -> dict[str, Any]:
-    history = _runtime_history(history_path_for_meta(meta_path))
+    history_file = history_path_for_meta(meta_path)
+    history = _runtime_history(history_file)
+    trends = load_trends(history_file)
     plan_history = _agent_plan_history(paths.agent_plan_history_for_meta(meta_path))
     if status is None:
         return {
@@ -455,6 +468,7 @@ def _runtime_section(
                 "rules": {"count": 0, "latest_age_seconds": None},
             },
             "verified_apply_history": history,
+            "trends": trends,
             "agent_plan_history": plan_history,
         }
     cache = status.get("cache") or {}
@@ -481,6 +495,7 @@ def _runtime_section(
         },
         "backups": _backup_summary(str(status.get("profile"))),
         "verified_apply_history": history,
+        "trends": trends,
         "agent_plan_history": plan_history,
     }
 
@@ -758,6 +773,7 @@ def build_agent_context(
                 "ai-rulec health --list",
                 "ai-rulec health --json",
                 "ai-rulec learn --json",
+                "ai-rulec runtime-trends --json",
                 "ai-rulec agent-plan validate PLAN --latest",
             ],
             "mutations": [
@@ -766,6 +782,7 @@ def build_agent_context(
             ],
             "verified_apply": True,
             "auto_rollback": True,
+            "runtime_trends": True,
             "agent_plan": True,
             "agent_plan_commands": [
                 "ai-rulec agent-plan validate PLAN --latest",

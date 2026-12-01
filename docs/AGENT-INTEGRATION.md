@@ -80,15 +80,16 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 生成的说明要求 agent：
 
 1. 先运行 `ai-rulec agent-context --latest` 读取脱敏上下文。
-2. 需要主动网络健康证据时才使用 `--refresh-health`。
-3. 不默认使用 `--include-learned-domains`，因为学习域名属于用户流量元数据。
-4. 变更必须写成 schema v1 `ai-rulec-plan` JSON。
-5. 只能使用当前 context 中存在的服务名与出口组；不能写具体订阅节点。
-6. 必须先 `agent-plan validate`。
-7. 必须再 `agent-plan execute --dry-run` 预览。
-8. 只有用户明确批准同一张 plan 后，才能 `execute --yes`。
-9. validation 失败只能修改 plan，不能绕过 ai-rulec 直接编辑文件或执行自造 shell。
-10. 不关闭 verified runtime 或 auto-rollback。
+2. 使用 `runtime.trends` 作为长期记忆；需要不同窗口时可用只读 `ai-rulec runtime-trends --json`，不要直接读取原始 history。
+3. 需要主动网络健康证据时才使用 `--refresh-health`。
+4. 不默认使用 `--include-learned-domains`，因为学习域名属于用户流量元数据。
+5. 变更必须写成 schema v1 `ai-rulec-plan` JSON。
+6. 只能使用当前 context 中存在的服务名与出口组；不能写具体订阅节点。
+7. 必须先 `agent-plan validate`。
+8. 必须再 `agent-plan execute --dry-run` 预览。
+9. 只有用户明确批准同一张 plan 后，才能 `execute --yes`。
+10. validation 失败只能修改 plan，不能绕过 ai-rulec 直接编辑文件或执行自造 shell。
+11. 不关闭 verified runtime 或 auto-rollback。
 
 ## 边界
 

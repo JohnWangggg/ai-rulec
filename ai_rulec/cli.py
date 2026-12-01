@@ -57,6 +57,9 @@ from .runtime_check import (
     rollback_command,
     runtime_now,
 )
+from .runtime_trends import DEFAULT_LIMIT as RUNTIME_TRENDS_LIMIT
+from .runtime_trends import MAX_LIMIT as RUNTIME_TRENDS_MAX_LIMIT
+from .runtime_trends import load_trends, render_text as render_runtime_trends
 from .sources import load_rules
 from .surge import discover_surge_profiles
 from .status import profile_status
@@ -1261,6 +1264,30 @@ def _agent_plan(args: argparse.Namespace) -> int:
     return 0 if report.get("ok") else 1
 
 
+def _runtime_trends_limit(value: str) -> int:
+    try:
+        limit = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if not 1 <= limit <= RUNTIME_TRENDS_MAX_LIMIT:
+        raise argparse.ArgumentTypeError(f"must be between 1 and {RUNTIME_TRENDS_MAX_LIMIT}")
+    return limit
+
+
+def _runtime_trends(args: argparse.Namespace) -> int:
+    meta_path = (
+        paths.resolve_meta(args.meta)
+        if args.meta
+        else paths.resolve_out(args.out) / "mihomo-meta.yaml"
+    )
+    trends = load_trends(history_path_for_meta(meta_path), limit=args.limit)
+    if args.json:
+        print(json.dumps(trends, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_runtime_trends(trends))
+    return 1 if trends.get("error") else 0
+
+
 def _agent_init(args: argparse.Namespace) -> int:
     try:
         if not args.output:
@@ -2128,6 +2155,26 @@ def main(argv: list[str] | None = None) -> int:
     devprobe.add_argument("--workers", type=int, default=6)
     devprobe.add_argument("--json", action="store_true")
     devprobe.set_defaults(func=_devprobe)
+
+    runtime_trends_parser = sub.add_parser(
+        "runtime-trends",
+        help="summarize long-term verified-apply runtime history",
+    )
+    runtime_trends_location = runtime_trends_parser.add_mutually_exclusive_group()
+    runtime_trends_location.add_argument(
+        "--meta", default=None, help="mihomo meta YAML (default: <out>/mihomo-meta.yaml)"
+    )
+    runtime_trends_location.add_argument(
+        "--out", default=None, help="build output directory (default: ./out or last recorded build)"
+    )
+    runtime_trends_parser.add_argument(
+        "--limit",
+        type=_runtime_trends_limit,
+        default=RUNTIME_TRENDS_LIMIT,
+        help="maximum verified-apply events to analyze (1-200, default: 20)",
+    )
+    runtime_trends_parser.add_argument("--json", action="store_true")
+    runtime_trends_parser.set_defaults(func=_runtime_trends)
 
     agent_init = sub.add_parser(
         "agent-init",
