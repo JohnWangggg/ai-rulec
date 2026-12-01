@@ -1,6 +1,6 @@
 # agent-plan：本地 AI 提交计划，ai-rulec 校验并执行
 
-`agent-context` 回答「当前状态是什么」；`agent-plan` 回答「这个本地 AI 提出的变更能不能被证明是形状正确、边界安全、可回滚的」。它不是通用自动化引擎，也不会执行 AI 写出的 shell 命令；v1 只接受一个非常小的、显式建模的动作集合。
+`agent-context` 回答「当前状态是什么」；`agent-plan` 回答「这个本地 AI 提出的变更能不能被证明是形状正确、边界安全、可回滚的」。它不是通用自动化引擎，也不会执行 AI 写出的 shell 命令；v1 只接受一个非常小的、显式建模的动作集合。要把这套约束接入 Claude Code / Codex / Gemini CLI 的常驻上下文，见 [AGENT-INTEGRATION.md](AGENT-INTEGRATION.md)。
 
 ## 用法
 

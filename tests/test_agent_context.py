@@ -385,6 +385,11 @@ class AgentContextTests(unittest.TestCase):
             capabilities = payload["capabilities"]["read_only"]
             self.assertIn("ai-rulec verify", capabilities)
             self.assertNotIn("ai-rulec service list", capabilities)
+            self.assertTrue(payload["capabilities"]["agent_init"])
+            self.assertIn(
+                "ai-rulec agent-init --for claude-code",
+                payload["capabilities"]["agent_init_commands"],
+            )
 
 
 if __name__ == "__main__":

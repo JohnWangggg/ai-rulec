@@ -43,12 +43,12 @@
 | 各客户端各写一套 | 一份 catalog 编译 mihomo / sing-box / Surge |
 | 规则正确就认为可用 | probe + agent health + 出口推断 + apply 前后运行时回归证据 |
 | 订阅刷新后人工修 | 检测 profile 重写并自动重放 |
-| 本地 AI 自己翻原始配置/执行 shell | 提供脱敏 agent-context，再用 agent-plan 校验并受控执行 |
+| 本地 AI 自己翻原始配置/执行 shell | agent-init 生成统一接入说明，agent-context 提供脱敏状态，agent-plan 校验并受控执行 |
 | “AI 服务一律不能自动切换”的硬编码启发式 | 服务级 egress policy：required/preferred/optional 统一驱动 verify/apply/status/agent-plan |
 
 ## 阶段
 
-当前发布版本 **0.24.0**（以 `ai_rulec/__init__.py` 为准）。macOS + FlClash 上已完成真实 apply、订阅重写恢复和流量验证；sing-box/Hiddify 已做 live 配置副本的端到端验证，Surge 已做 profile 副本验证。0.14–0.17 增加了 `ui` 本地控制台、`service` 后台服务（launchd / systemd user / 计划任务）和 macOS / Linux / Windows 三个安装器；0.20 在 systemd 容器内完整跑通了 Linux 安装链路（install.sh 八步 + systemd user unit 真实 enable/active），Windows 安装器在真实 PowerShell 7.4 中通过语法解析与 `-DryRun` 全流程——两者仍未在真实 Linux/Windows 桌面机上验证（见 [PLATFORMS.md](PLATFORMS.md)）。没有接真实节点池，也没有做 token/账号/agent 语义。
+当前发布版本 **0.24.0**（以 `ai_rulec/__init__.py` 为准）。macOS + FlClash 上已完成真实 apply、订阅重写恢复和流量验证；sing-box/Hiddify 已做 live 配置副本的端到端验证，Surge 已做 profile 副本验证。0.14–0.17 增加了 `ui` 本地控制台、`service` 后台服务（launchd / systemd user / 计划任务）和 macOS / Linux / Windows 三个安装器；0.20 在 systemd 容器内完整跑通了 Linux 安装链路（install.sh 八步 + systemd user unit 真实 enable/active），Windows 安装器在真实 PowerShell 7.4 中通过语法解析与 `-DryRun` 全流程——两者仍未在真实 Linux/Windows 桌面机上验证（见 [PLATFORMS.md](PLATFORMS.md)）。没有接真实节点池，也没有做 token/账号托管；agent 控制平面只约束本地配置变更路径，不做账号安全判断。
 
 ## 发布原则
 

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`agent-init`：本地 AI 控制平面接入层**：新增 `ai-rulec agent-init --for claude-code|codex|gemini-cli|generic`，把 `agent-context → plan JSON → validate → dry-run → 用户批准 → execute --yes` 的强制工作流渲染为 Claude Code / Codex skill、Gemini CLI context 片段或通用 Markdown。生成说明明确禁止 agent 直接编辑 profile/provider/订阅/备份、禁止写具体订阅节点、禁止绕过验证或关闭 verified runtime；`--output` 只写显式指定文件，默认拒绝覆盖，`--force` 才覆盖，Gemini 版本生成待人工合并的 `AI-RULEC-GEMINI.md` 片段而不触碰已有 `GEMINI.md`。新增 9 个渲染/写入/CLI 回归测试；接入细节见 `docs/AGENT-INTEGRATION.md`。
+
 ## [0.24.0] - 2026-12-01
 
 本地 AI 网络控制平面成形：`agent-context` 提供脱敏状态，`agent-plan` 把 AI 提案约束为可验证、可回滚的动作，服务级 egress policy 统一出口稳定性判断。

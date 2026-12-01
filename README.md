@@ -32,7 +32,7 @@
 - ⚠️ **危险配置检测**：AI 组被改成 url-test/fallback（会话中途换 IP = 流式中断 + 风控）时 verify 检查产物，apply/status 检查客户端 profile 的实际出口并直接告警
 - 📚 **per-CLI 代理知识库**：8 个主流 AI CLI 的代理行为坑与正确配法，health 失败时自动提示（[docs/PROXY-BEHAVIOR.md](docs/PROXY-BEHAVIOR.md)）
 - 🖥️ **本地控制台**（`ai-rulec ui`）：loopback + 一次性 token 的网页面板，看状态与运行时验证历史、一键 verified apply / 修复 / 回滚
-- 🤖 **本地 AI 控制平面**（`agent-context` + `agent-plan`）：agent 读取稳定 schema 的脱敏上下文，再提交狭窄 JSON plan；ai-rulec 校验服务/出口/危险组后才 dry-run 或执行，不执行 AI 写出的任意 shell
+- 🤖 **本地 AI 控制平面**（`agent-init` + `agent-context` + `agent-plan`）：给 Claude Code / Codex / Gemini CLI 生成统一接入说明；agent 读取稳定 schema 的脱敏上下文，再提交狭窄 JSON plan；ai-rulec 校验服务/出口/危险组后才 dry-run 或执行，不执行 AI 写出的任意 shell
 
 > **它不是什么**：不是规则仓库（仓库不含第三方规则文件），不提供代理节点或订阅，不托管 API Key。你照常在代理软件里选节点，它只负责把 AI 分流规则管好。
 
@@ -102,6 +102,7 @@ macOS 是参考实现，链路已在真机跑完整。Linux 安装链路已在 s
 | `verify` | 产物自洽校验 + 危险出口组检测 | `--out` |
 | `health` | agent 连通性；`--consistency` 一致性审计 | `--compare`、`--proxy auto` |
 | `learn` | 查看连接采样学到的漏网域名候选 | `--json`、`--snippet` |
+| `agent-init` | 生成 Claude Code / Codex / Gemini CLI 的控制平面接入说明 | `--for`、`--output`、`--force` |
 | `agent-context` | 给本地 AI agent 的只读脱敏控制平面上下文 | `--latest`、`--refresh-health`、`--include-learned-domains` |
 | `agent-plan` | 校验/执行本地 AI 提交的狭窄 JSON 变更计划 | `validate`、`execute`、`--dry-run`、`--yes` |
 | `devprobe` | dev pack 服务端点探测（GitHub/npm/PyPI/Docker/HF…） | `--pack dev` |
@@ -170,6 +171,18 @@ ai-rulec agent-plan execute plan.json --latest --yes
 ```
 
 v1 只有 `apply` / `doctor` / `rollback` 三类动作，每张 plan 一个动作。`apply` 的 service 必须存在于当前 build，egress 必须是存在的 `select` 组、`DIRECT`，或与服务 egress policy 兼容的自动切换组：`required` 拒绝、`preferred` warning、`optional` 允许。具体订阅节点、生成组保留前缀、未知字段和 shell-like 字符串仍会被拒绝。真实 apply 默认走 backup、强制 mihomo 内核验证、core reload、verified runtime 与 auto-rollback（mihomo 不可用时不探测、不变更）；执行输出只给机器可读摘要，不暴露 backup 路径或 probe URL。完整 schema 与边界见 [docs/AGENT-PLAN.md](docs/AGENT-PLAN.md)。
+
+### 本地 AI 接入层（`agent-init`）
+
+`agent-init` 把上述控制平面工作流渲染成 Claude Code / Codex skill、Gemini CLI context 片段或通用 Markdown，避免每个 agent 各自发明一套排障和改规方法：
+
+```bash
+ai-rulec agent-init --for claude-code --output ~/.claude/skills/ai-rulec/SKILL.md
+ai-rulec agent-init --for codex --output ~/.codex/skills/ai-rulec/SKILL.md
+ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
+```
+
+生成说明要求 agent 始终按 `agent-context → plan JSON → validate → execute --dry-run → 用户明确批准 → execute --yes` 工作，并把禁止直接编辑 profile、禁止写具体节点、禁止绕过验证、尊重 egress policy 等硬边界写进 harness 自己的上下文。`agent-init` 只写显式 `--output` 指定的文件，不会自动覆盖 Claude/Codex/Gemini 已有 memory 或 skill；安装路径与覆盖时机由用户决定。细节见 [docs/AGENT-INTEGRATION.md](docs/AGENT-INTEGRATION.md)。
 
 ### 漏网域名学习（`learn`）
 

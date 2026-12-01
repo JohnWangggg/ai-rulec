@@ -27,7 +27,7 @@ ai-rulec agent-context --latest --include-learned-domains
 | `runtime` | mixed-port、controller 可用性、provider cache、watch 活性、backup 计数、verified-apply 与 agent-plan 审计历史摘要 |
 | `health` | 静态 per-CLI 代理行为知识库；`--refresh-health` 时附探测结果摘要 |
 | `learn` | 学习候选计数、服务归因和采样统计；域名默认隐藏 |
-| `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-plan` 的 validate/execute 入口 |
+| `capabilities` | 当前版本支持的只读/变更命令能力，包括 `agent-init` 接入模板与 `agent-plan` 的 validate/execute 入口 |
 | `safety_rules` | agent 必须遵守的边界与安全规则 |
 
 `profile.services` 是 agent 做出口判断的主要入口：
@@ -82,3 +82,4 @@ agent 应遵守输出中的 `safety_rules`：
 - `health` 是主动探测命令；`agent-context` 默认不主动联网，`--refresh-health` 才把健康结果纳入同一上下文。
 - `learn` 面向人工审阅；`agent-context` 默认只暴露学习候选统计，避免 AI 无意识地扩散用户流量元数据。
 - `agent-plan` 是变更入口；`agent-context` 本身保持只读。两者配套时，AI 先读脱敏状态，再提交狭窄 JSON plan，由 ai-rulec 校验和执行。详见 [AGENT-PLAN.md](AGENT-PLAN.md)。
+- `agent-init` 是接入入口：它把这套 context/plan 工作流渲染成 Claude Code / Codex skill、Gemini CLI context 片段或通用说明，避免每个 harness 各自重写安全边界。详见 [AGENT-INTEGRATION.md](AGENT-INTEGRATION.md)。

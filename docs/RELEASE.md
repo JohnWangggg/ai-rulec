@@ -12,7 +12,7 @@
 
 ## 2. 文档
 
-- [x] `README.md`：定位、快速开始（仓库内 + pip 安装两种）、18 个子命令的命令表、客户端矩阵、后台服务、已知限制、开发与测试
+- [x] `README.md`：定位、快速开始（仓库内 + pip 安装两种）、18 个文档化子命令的命令表、客户端矩阵、后台服务、已知限制、开发与测试
 - [x] `docs/PROJECT.md`：名称、定位、不做什么、目标用户、差异点
 - [x] `docs/PLATFORMS.md`、`docs/LINUX.md`、`docs/WINDOWS.md`：三平台支持矩阵、目录约定、安装与后台服务
 - [x] `docs/THIRD_PARTY.md`：7 个来源 + PyYAML 的归属与分发注意

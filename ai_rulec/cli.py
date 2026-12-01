@@ -15,6 +15,13 @@ import yaml
 from . import __version__, defaults, paths
 from . import service as service_backend
 from .agent_context import build_agent_context
+from .agent_integration import TARGETS as AGENT_INTEGRATION_TARGETS
+from .agent_integration import (
+    IntegrationError,
+    install_hint,
+    render_instructions,
+    write_instructions,
+)
 from .agent_plan import execute_plan, load_plan, validate_plan
 from .catalog import build_catalog
 from .egress import load_egress_policies
@@ -1254,6 +1261,22 @@ def _agent_plan(args: argparse.Namespace) -> int:
     return 0 if report.get("ok") else 1
 
 
+def _agent_init(args: argparse.Namespace) -> int:
+    try:
+        if not args.output:
+            sys.stdout.write(render_instructions(args.target))
+            return 0
+        report = write_instructions(args.target, args.output, force=args.force)
+    except IntegrationError as exc:
+        raise SystemExit(f"agent-init: {exc}") from exc
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(f"wrote: {report['path']}")
+        print(install_hint(args.target, report["path"]))
+    return 0
+
+
 def _status(args: argparse.Namespace) -> int:
     profile = args.profile
     if args.latest and not profile:
@@ -2105,6 +2128,30 @@ def main(argv: list[str] | None = None) -> int:
     devprobe.add_argument("--workers", type=int, default=6)
     devprobe.add_argument("--json", action="store_true")
     devprobe.set_defaults(func=_devprobe)
+
+    agent_init = sub.add_parser(
+        "agent-init",
+        help="render local-agent instructions for the ai-rulec control plane",
+    )
+    agent_init.add_argument(
+        "--for",
+        dest="target",
+        required=True,
+        choices=AGENT_INTEGRATION_TARGETS,
+        help="agent harness to render instructions for",
+    )
+    agent_init.add_argument(
+        "--output",
+        default=None,
+        help="write to this file (or default filename inside a directory); stdout when omitted",
+    )
+    agent_init.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite an existing output file",
+    )
+    agent_init.add_argument("--json", action="store_true")
+    agent_init.set_defaults(func=_agent_init)
 
     agent_context = sub.add_parser(
         "agent-context",
