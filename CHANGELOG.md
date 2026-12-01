@@ -4,6 +4,8 @@
 
 ### Added
 
+- **配置覆盖第三级位置与文档收尾（AUDIT.md 张力 1/3/4 关闭）**：`defaults.resolve()` 新增 `<用户状态目录>/config/*.yaml` 覆盖位置——此前 pip 安装用户的自定义配置只在恰好处于含 `config/` 的目录运行时才生效，脱离仓库后没有与 CWD 无关的稳定覆盖点。优先级链：显式路径 > 项目目录 `config/`（仓库工作流）> 用户状态目录 > 包内置，四级均有回归测试，测试用 `AI_RULEC_STATE` 隔离防开发机真实配置泄漏。README 新增「自定义服务与 Agent」小节——如实描述整文件替换语义（非增量合并）与复制-编辑流程，最小示例经 `build_catalog` 真实管道端到端验证；标语与定位表述诚实收敛为「FlClash/mihomo 一等公民完整生命周期 + sing-box/Surge/Tower 同源规则编译与补丁」。张力 3（`--redistributable-only` 与许可证元数据）核对为此前已实现，审计文档状态全部同步。
+
 - **平台与打包硬化：`ai-rulec fetch-sources` 内置子命令，消除三份拉源实现与 git/bash 依赖**：此前 pip 用户无完整首跑路径——README 要求运行只存在于仓库的 `scripts/fetch_sources.sh`（bash + git），`install.ps1` 里另有一份需手工保持同步的 PowerShell 镜像实现（AUDIT.md 张力 2 记录的漂移风险）。现在拉取逻辑作为纯 Python 模块 `ai_rulec/fetch_sources.py` 随包分发：5 个上游仓库改用 GitHub tarball 下载（无需 git，commit provenance 从 codeload 重定向 URL 提取并写入 `.ai-rulec-fetch.json`，`lock.json` provenance 链不降级），9 个单文件原子落盘，tarball 解压做路径穿越防护且 top-level 前缀剥离。逐条增量语义保留：已存在的来源（含既有 git clone）跳过，`--force` 重拉。`install.command` / `install.sh` / `install.ps1` 统一改为调用该 CLI，PowerShell 镜像实现整体删除；`scripts/fetch_sources.sh` 转为转发包装器。Windows 前置依赖不再包含 Git for Windows，Linux 不再需要 bash/curl。新增 tarball 提取、provenance marker、跳过/强制语义、路径穿越防护与失败报告回归测试。
 
 ## [0.27.0] - 2026-12-01

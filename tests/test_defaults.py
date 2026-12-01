@@ -10,6 +10,24 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class BundledDefaultsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        # Isolate the per-user state dir: the developer machine may have a
+        # real <state>/config override that must not leak into assertions.
+        import os
+
+        self._state = tempfile.TemporaryDirectory()
+        self._previous_env = os.environ.get("AI_RULEC_STATE")
+        os.environ["AI_RULEC_STATE"] = self._state.name
+
+    def tearDown(self) -> None:
+        import os
+
+        if self._previous_env is None:
+            os.environ.pop("AI_RULEC_STATE", None)
+        else:
+            os.environ["AI_RULEC_STATE"] = self._previous_env
+        self._state.cleanup()
+
     def test_bundled_files_exist_and_parse(self) -> None:
         import yaml
 
@@ -52,6 +70,56 @@ class BundledDefaultsTest(unittest.TestCase):
                 self.assertEqual(defaults.resolve("agents"), "config/agents.yaml")
                 self.assertEqual(
                     defaults.resolve("services"), str(defaults.bundled("services"))
+                )
+            finally:
+                os.chdir(previous)
+
+
+    def test_state_dir_override_beats_bundled(self) -> None:
+        import os
+        from ai_rulec import paths
+
+        config_dir = paths.state_dir() / "config"
+        config_dir.mkdir(parents=True)
+        (config_dir / "services.yaml").write_text("services: {}\n", encoding="utf-8")
+        # a neutral CWD: the repo checkout has its own config/services.yaml,
+        # which would (correctly) win as the project-local override
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path.cwd()
+            try:
+                os.chdir(tmp)
+                resolved = defaults.resolve("services")
+            finally:
+                os.chdir(previous)
+        self.assertEqual(resolved, str(config_dir / "services.yaml"))
+
+    def test_project_local_beats_state_dir(self) -> None:
+        import os
+        from ai_rulec import paths
+
+        config_dir = paths.state_dir() / "config"
+        config_dir.mkdir(parents=True)
+        (config_dir / "agents.yaml").write_text("agents: {}\n", encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = Path(tmp)
+            (harness / "config").mkdir()
+            (harness / "config" / "agents.yaml").write_text("agents: {}\n", encoding="utf-8")
+            previous = Path.cwd()
+            try:
+                os.chdir(harness)
+                self.assertEqual(defaults.resolve("agents"), "config/agents.yaml")
+            finally:
+                os.chdir(previous)
+
+    def test_bundled_fallback_in_neutral_cwd(self) -> None:
+        import os
+
+        with tempfile.TemporaryDirectory() as tmp:
+            previous = Path.cwd()
+            try:
+                os.chdir(tmp)
+                self.assertEqual(
+                    defaults.resolve("packs"), str(defaults.bundled("packs"))
                 )
             finally:
                 os.chdir(previous)

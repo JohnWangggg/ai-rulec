@@ -2,7 +2,7 @@
 
 # ai-rulec
 
-**AI 分流规则的编译器与看护器** —— 给 FlClash / mihomo / sing-box / Surge / Tower 自动整理、写入并守护 AI 分流规则
+**AI 分流规则的编译器与看护器** —— 以 FlClash / mihomo 为一等公民提供完整生命周期（编译 → 写入 → 看护 → 审计），并为 sing-box / Surge / Tower 输出同源规则编译与补丁
 
 [![CI](https://github.com/JohnWangggg/ai-rulec/actions/workflows/ci.yml/badge.svg)](https://github.com/JohnWangggg/ai-rulec/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/JohnWangggg/ai-rulec)](https://github.com/JohnWangggg/ai-rulec/releases)
@@ -206,6 +206,35 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 归因分两层：主机名品牌命中优先；若主机名不含品牌，但连接的可执行名精确命中服务目录的 `known_processes`，进程证据可以把无品牌 CDN 主机归到对应服务。`node` / `python` / `git` 这类共享运行时只作为上下文，不会单独归因，避免把所有 Node 应用都误记成 npm。报告只保留进程 basename，不保留完整 `processPath`；mihomo 没提供进程字段时自动退回品牌证据。
 
 确认候选后有两条路径：推荐给本地 agent 的受控路径是 `agent-plan` 的 `adopt-learned` action——它只允许当前候选里的精确 host，写入 build-local adoption overlay，随后 rebuild + verified apply，失败会回滚；`ai-rulec learn --snippet` 和本地控制台的「复制采纳片段」仍保留为人工 fallback，用来生成可粘贴的 services.yaml 片段。片段注释会带上 `via=brand/process` 与命中进程。`config/services.yaml` 是整文件覆盖语义，手动片段必须合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。进程归因候选也可能是进程规则尚未重建/apply 的信号：若想整进程统一出口，先确认 `known_processes` 已进产物；只有想按主机名精细放行时才采纳域名。
+
+## 自定义服务与 Agent
+
+内置目录保持克制；自己的服务与 agent 通过覆盖配置加入。覆盖是**整文件替换**语义（不是增量合并），所以正确流程是复制内置文件再编辑：
+
+```bash
+# 找到内置默认文件（wheel 安装在 site-packages 里）
+python3 -c "from ai_rulec import defaults; print(defaults.bundled('services'))"
+
+# 复制后编辑，放到两个位置之一（先命中先生效）：
+#   1. 项目目录的 config/services.yaml      —— 仓库工作流，仅在该目录运行时生效
+#   2. <用户状态目录>/config/services.yaml   —— 任意目录运行都生效，pip 安装推荐
+#      状态目录位置：python3 -c "from ai_rulec import paths; print(paths.state_dir())"
+# `agents.yaml` / `packs.yaml` 同理（config/agents.yaml、config/packs.yaml）。
+```
+
+最小服务示例（合入复制出来的 `services.yaml`，不要单独成文件）：
+
+```yaml
+services:
+  myservice:
+    display_name: My Service
+    aliases: [myservice]
+    known_domains:
+      - myservice.example.com
+    known_processes: [myservice-cli]   # 精确 CLI 可执行名；共享运行时（node/python）谨慎加入
+```
+
+agent 健康检查同理加进 `agents.yaml`（`http` URL + expect 状态码，或 `binary` 本地 CLI 探测）。改完跑 `ai-rulec build` 重建并重新 apply 生效；`shared_apex_overclaims` 等目录自洽审计会在 verify 中拦截明显的策展错误。
 
 ## 各客户端写入方式
 
