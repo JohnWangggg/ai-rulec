@@ -352,7 +352,9 @@ class AgentContextTests(unittest.TestCase):
                                 "last_seen": "2026-01-01T00:01:00+0000",
                             },
                             {
-                                "domain": "uncovered.example",
+                                # Uncovered but genuinely brand-matching: the
+                                # openai alias (>= 5 chars) substring-hits.
+                                "domain": "cdn-openai-x.example.net",
                                 "services": ["openai"],
                                 "evidence": ["brand"],
                                 "count": 1,

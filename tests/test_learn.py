@@ -682,7 +682,7 @@ class AnnotateCandidatesTests(unittest.TestCase):
         candidates = [{"domain": "api.openai.com", "last_seen": "2026-12-01T00:00:00+0000"}]
         counts = self._annotate(candidates)
         self.assertTrue(candidates[0]["covered"])
-        self.assertEqual(counts, {"active": 0, "covered": 1})
+        self.assertEqual(counts, {"active": 0, "covered": 1, "stale": 0})
 
     def test_suffix_coverage_counts(self):
         # chatgpt.com curated: any subdomain is covered even if the exact
@@ -695,7 +695,7 @@ class AnnotateCandidatesTests(unittest.TestCase):
         candidates = [{"domain": "uncovered.example", "last_seen": "2026-12-01T00:00:00+0000"}]
         counts = self._annotate(candidates)
         self.assertFalse(candidates[0]["covered"])
-        self.assertEqual(counts, {"active": 1, "covered": 0})
+        self.assertEqual(counts, {"active": 1, "covered": 0, "stale": 0})
 
     def test_coverage_is_any_service_not_just_attributed(self):
         # Fallback routing disappears no matter which service covers the host;
@@ -703,6 +703,50 @@ class AnnotateCandidatesTests(unittest.TestCase):
         candidates = [{"domain": "api.openai.com", "services": ["copilot"], "last_seen": "2026-12-01T00:00:00+0000"}]
         self._annotate(candidates)
         self.assertTrue(candidates[0]["covered"])
+
+    def test_brand_only_candidate_with_unreproducible_evidence_is_stale(self):
+        # Recorded under older rules: cdn-go.cn matched ``go`` when hyphens
+        # counted as token boundaries.  Under current rules it does not, so
+        # the candidate is a stale artifact and leaves the active queue.
+        candidates = [
+            {
+                "domain": "weblog.cdn-go.cn",
+                "evidence": ["brand"],
+                "services": ["goproxy"],
+                "last_seen": "2026-12-01T00:00:00+0000",
+            }
+        ]
+        services = {"goproxy": {"aliases": ["goproxy", "go"], "known_domains": []}}
+        counts = annotate_candidates(candidates, services)
+        self.assertTrue(candidates[0]["stale_evidence"])
+        self.assertEqual(counts["stale"], 1)
+        self.assertEqual(counts["active"], 0)
+
+    def test_process_evidence_is_never_stale_classified(self):
+        # Process evidence is bound to what was observed at sample time; it
+        # cannot be honestly re-derived, so such candidates stay active.
+        candidates = [
+            {
+                "domain": "anything.example",
+                "evidence": ["brand", "process"],
+                "last_seen": "2026-12-01T00:00:00+0000",
+            }
+        ]
+        counts = annotate_candidates(candidates, {"svc": {"aliases": ["nomatch"], "known_domains": []}})
+        self.assertFalse(candidates[0]["stale_evidence"])
+        self.assertEqual(counts["active"], 1)
+
+    def test_reproducible_brand_evidence_stays_active(self):
+        candidates = [
+            {
+                "domain": "cdn-openai-x.example.net",
+                "evidence": ["brand"],
+                "last_seen": "2026-12-01T00:00:00+0000",
+            }
+        ]
+        counts = annotate_candidates(candidates, {"openai": {"aliases": ["openai"], "known_domains": []}})
+        self.assertFalse(candidates[0]["stale_evidence"])
+        self.assertEqual(counts["active"], 1)
 
     def test_days_since_last_seen_is_plain_arithmetic(self):
         candidates = [{"domain": "x.example", "last_seen": "2026-11-20T10:00:00+0800"}]

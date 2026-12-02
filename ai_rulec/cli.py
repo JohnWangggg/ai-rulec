@@ -1187,10 +1187,15 @@ def _learn(args: argparse.Namespace) -> int:
         load_adoptions(adopted_path_for_out(out_dir)),
     )
     coverage_counts = annotate_candidates(candidates, catalog)
-    active = [item for item in candidates if not item.get("covered")]
+    active = [
+        item
+        for item in candidates
+        if not item.get("covered") and not item.get("stale_evidence")
+    ]
     count = len(active)
     covered_note = f" (+{coverage_counts['covered']} already covered)" if coverage_counts["covered"] else ""
-    print(f"learned: {count} candidates{covered_note}")
+    stale_note = f" (+{coverage_counts['stale']} stale evidence)" if coverage_counts.get("stale") else ""
+    print(f"learned: {count} candidates{covered_note}{stale_note}")
     print(f"file:    {path}")
     if report.get("controller"):
         print(f"api:     {report['controller']}")

@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **失效证据重估：规则演进前入库的噪声候选自动离开审查队列**：归因规则修复（短 alias 点分标签、协议 token 块名单）只影响新观察——此前已入库的噪声候选（真实队列中 7/11，含 count 235 的 `weblog.cdn-go.cn`）仍会永久占位，只能逐一手动 dismiss。现在 `annotate_candidates` 在读取时对纯品牌证据候选做确定性重估：当前规则下证据不可复现的候选标记 `stale_evidence` 并离开活跃队列（与 covered 同一读取时派生哲学）；进程证据与采样时的观察历史绑定、无法诚实重导，不做重估。`learn` CLI、本地控制台、agent-context 三消费面一致分离 stale 计数。真实数据验证：7 个噪声候选全部正确离场，活跃队列 11→3。修正两个不真实测试夹具（品牌候选必须能真实复现品牌证据），新增 3 项重估回归测试。
+
 - **学习归因噪声治理：短 alias 只匹配点分标签，协议通用 token 不作品牌证据**：真实候选队列测量（11 个候选中 8 个噪声）暴露两类系统性误归因。其一，`weblog.cdn-go.cn` / `tam.cdn-go.cn`（count 235/25，队列最高频）因连字符被当作词边界而命中 golang 的 `go` alias——但 `cdn-go` 是 CDN 厂商的复合品牌词，连字符是词的一部分而非边界；短 alias（<5 字符）现在只匹配完整点分标签（`go.example.com` 仍命中，`cdn-go.cn` 不再命中），长 alias 子串规则不受影响。其二，`mcp` 作为 anthropic alias 会把所有厂商的 MCP 服务器子域（`mcp.exa.ai`、`mcp.context7.com` 等）误归到 anthropic——`mcp.*` 是全生态的 MCP 服务约定子域，不携带品牌信号；新增 `_BRAND_EVIDENCE_BLOCKLIST`（与既有 `_PROCESS_ONLY_BLOCKLIST` 同一模式），其中 token 永不作为品牌证据，进程证据不受影响仍可独立归因。`gh.baival.xx.kg` 这类第三方镜像属真实模糊情况，按设计留在队列由人判断。既有候选不 retroactive 清理，可手动 dismiss。新增 4 项真实数据回归测试。
 
 

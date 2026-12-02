@@ -220,25 +220,48 @@ def annotate_candidates(
     review queue because there is nothing left to review, whatever service
     covers it.  ``days_since_last_seen`` is plain arithmetic on observed
     timestamps, not a decay judgement: whether an old candidate still matters
-    is a human decision.  Returns ``{"active": n, "covered": n}`` counts.
+    is a human decision.  Brand-only candidates whose evidence no longer
+    reproduces under the current matching rules are marked ``stale_evidence``
+    and leave the active queue as well.  Returns ``{"active": n, "covered": n,
+    "stale": n}`` counts.
 
     *services* must be the effective catalog (curated plus any adoption
     overlay); callers compose that merge, keeping this function pure.
     """
     reference = now or datetime.now(timezone.utc)
-    counts = {"active": 0, "covered": 0}
+    counts = {"active": 0, "covered": 0, "stale": 0}
     for item in candidates:
         if not isinstance(item, dict):
             continue
         host = normalize_host(item.get("domain"))
         covered = bool(host) and covered_by_known_domain(host, services) is not None
         item["covered"] = covered
+        # Stale-evidence reconciliation, computed at read time for the same
+        # reason as coverage: matching rules evolve (cf. the compound-brand
+        # and protocol-token fixes), and a candidate recorded under older
+        # rules should not squat in the queue forever.  Only brand-only
+        # candidates are re-evaluated -- brand evidence re-matches
+        # deterministically, while process evidence is tied to what was
+        # observed at sample time and cannot be honestly re-derived.
+        evidence = item.get("evidence")
+        brand_only = (
+            isinstance(evidence, list)
+            and "brand" in evidence
+            and "process" not in evidence
+        )
+        stale = bool(host) and brand_only and not brand_matches(host, services)
+        item["stale_evidence"] = stale
         seen = _parse_timestamp(item.get("last_seen"))
         if seen is None:
             item["days_since_last_seen"] = None
         else:
             item["days_since_last_seen"] = max(0, (reference - seen).days)
-        counts["covered" if covered else "active"] += 1
+        if covered:
+            counts["covered"] += 1
+        elif stale:
+            counts["stale"] += 1
+        else:
+            counts["active"] += 1
     return counts
 
 

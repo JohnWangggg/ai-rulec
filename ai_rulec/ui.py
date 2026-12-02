@@ -259,7 +259,11 @@ def _learn_payload() -> dict[str, object]:
         load_adoptions(adopted_path_for_out(paths.resolve_out(None))),
     )
     counts = learn.annotate_candidates(candidates, catalog)
-    active = [item for item in candidates if not item.get("covered")]
+    active = [
+        item
+        for item in candidates
+        if not item.get("covered") and not item.get("stale_evidence")
+    ]
     active.sort(
         key=lambda item: (
             0 if "brand" in (item.get("evidence") or []) else 1,
@@ -278,6 +282,7 @@ def _learn_payload() -> dict[str, object]:
         "summary": report.get("summary") or {},
         "dismissed": len(dismissed),
         "covered_count": counts["covered"],
+        "stale_count": counts.get("stale", 0),
         "candidates": active,
     }
 
@@ -531,7 +536,7 @@ async function loadLearn() {
   } else if (d.available === false) {
     $('learn-at').textContent = '学习器不可用';
   } else {
-    $('learn-at').textContent = `${items.length} 个候选` + (d.dismissed ? ` / 已忽略 ${d.dismissed}` : '') + (d.covered_count ? ` / 已覆盖 ${d.covered_count}` : '');
+    $('learn-at').textContent = `${items.length} 个候选` + (d.dismissed ? ` / 已忽略 ${d.dismissed}` : '') + (d.covered_count ? ` / 已覆盖 ${d.covered_count}` : '') + (d.stale_count ? ` / 证据失效 ${d.stale_count}` : '');
   }
   $('learn-hint').style.display = items.length ? '' : 'none';
   if (d.missing) {

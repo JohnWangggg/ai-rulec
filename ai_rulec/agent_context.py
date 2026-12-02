@@ -661,7 +661,11 @@ def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
         load_adoptions(adopted_path_for_out(out)),
     )
     coverage_counts = annotate_candidates(candidates, catalog)
-    active = [item for item in candidates if not item.get("covered")]
+    active = [
+        item
+        for item in candidates
+        if not item.get("covered") and not item.get("stale_evidence")
+    ]
     service_counts: dict[str, int] = {}
     for item in active:
         for service in item.get("services") or []:
@@ -694,6 +698,7 @@ def _learn_section(out: Path, *, include_domains: bool) -> dict[str, Any]:
         "domains_included": include_domains,
         "candidate_count": len(active),
         "covered_count": coverage_counts["covered"],
+        "stale_count": coverage_counts.get("stale", 0),
         "dismissed_count": len(dismissed),
         "service_counts": dict(sorted(service_counts.items())),
         "summary": report.get("summary") or {},
