@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **学习归因噪声治理：短 alias 只匹配点分标签，协议通用 token 不作品牌证据**：真实候选队列测量（11 个候选中 8 个噪声）暴露两类系统性误归因。其一，`weblog.cdn-go.cn` / `tam.cdn-go.cn`（count 235/25，队列最高频）因连字符被当作词边界而命中 golang 的 `go` alias——但 `cdn-go` 是 CDN 厂商的复合品牌词，连字符是词的一部分而非边界；短 alias（<5 字符）现在只匹配完整点分标签（`go.example.com` 仍命中，`cdn-go.cn` 不再命中），长 alias 子串规则不受影响。其二，`mcp` 作为 anthropic alias 会把所有厂商的 MCP 服务器子域（`mcp.exa.ai`、`mcp.context7.com` 等）误归到 anthropic——`mcp.*` 是全生态的 MCP 服务约定子域，不携带品牌信号；新增 `_BRAND_EVIDENCE_BLOCKLIST`（与既有 `_PROCESS_ONLY_BLOCKLIST` 同一模式），其中 token 永不作为品牌证据，进程证据不受影响仍可独立归因。`gh.baival.xx.kg` 这类第三方镜像属真实模糊情况，按设计留在队列由人判断。既有候选不 retroactive 清理，可手动 dismiss。新增 4 项真实数据回归测试。
+
+
 ## [0.28.0] - 2026-12-01
 
 ### Added

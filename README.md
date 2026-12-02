@@ -203,7 +203,7 @@ ai-rulec agent-init --for gemini-cli --output ./AI-RULEC-GEMINI.md
 
 教程都在教「看连接日志手动补域名」。watch 每轮从 mihomo `/connections` 采样，把走了 DIRECT/MATCH 的疑似服务域名累计进 `out/learned-domains.json`——只建议、不改规则，是否采纳由你决定。外控未配置时安静降级。
 
-归因分两层：主机名品牌命中优先；若主机名不含品牌，但连接的可执行名精确命中服务目录的 `known_processes`，进程证据可以把无品牌 CDN 主机归到对应服务。`node` / `python` / `git` 这类共享运行时只作为上下文，不会单独归因，避免把所有 Node 应用都误记成 npm。报告只保留进程 basename，不保留完整 `processPath`；mihomo 没提供进程字段时自动退回品牌证据。
+归因分两层：主机名品牌命中优先；若主机名不含品牌，但连接的可执行名精确命中服务目录的 `known_processes`，进程证据可以把无品牌 CDN 主机归到对应服务。`node` / `python` / `git` 这类共享运行时只作为上下文，不会单独归因，避免把所有 Node 应用都误记成 npm。域名侧同样有噪声纪律：短 alias（<5 字符）只匹配完整点分标签（`cdn-go.cn` 这类连字符复合品牌不会命中 `go`），`mcp` 这类全生态协议约定子域 token 永不作为品牌证据（各厂商的 `mcp.*` 服务器不会被误归到协议创建方）。报告只保留进程 basename，不保留完整 `processPath`；mihomo 没提供进程字段时自动退回品牌证据。
 
 确认候选后有两条路径：推荐给本地 agent 的受控路径是 `agent-plan` 的 `adopt-learned` action——它只允许当前候选里的精确 host，写入 build-local adoption overlay，随后 rebuild + verified apply，失败会回滚；`ai-rulec learn --snippet` 和本地控制台的「复制采纳片段」仍保留为人工 fallback，用来生成可粘贴的 services.yaml 片段。片段注释会带上 `via=brand/process` 与命中进程。`config/services.yaml` 是整文件覆盖语义，手动片段必须合入现有配置，再「重建规则」与重新 apply；apex 是否放宽始终由人判断。进程归因候选也可能是进程规则尚未重建/apply 的信号：若想整进程统一出口，先确认 `known_processes` 已进产物；只有想按主机名精细放行时才采纳域名。
 

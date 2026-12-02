@@ -242,12 +242,13 @@ def annotate_candidates(
     return counts
 
 
-def _tokens(value: str) -> set[str]:
-    return {
-        token
-        for token in re.split(r"[^a-z0-9]+", value.lower())
-        if token
-    }
+# Tokens that are generic by construction and therefore never count as brand
+# evidence, even when a service lists them as an alias.  ``mcp`` is the
+# ecosystem-wide subdomain convention for MCP servers of every vendor
+# (``mcp.exa.ai``, ``mcp.context7.com``, ...), so a bare ``mcp`` label says
+# nothing about which service the host belongs to.  Process evidence is
+# unaffected: it can still attribute such a host on its own.
+_BRAND_EVIDENCE_BLOCKLIST = {"mcp"}
 
 
 def brand_matches(
@@ -258,10 +259,12 @@ def brand_matches(
     Long aliases (five chars or more after removing punctuation) may match as a
     substring, which catches names such as ``cdn-claude-x.example``.  Short aliases
     are much too ambiguous for substring matching (``go``, ``gem``, ``meta``), so
-    they only match a complete dot/hyphen/underscore-delimited token.
+    they only match a complete dot-delimited label.  Hyphens do not count as
+    boundaries for them: ``cdn-go.cn`` is one compound brand, not a container of
+    the word ``go``.  Aliases in ``_BRAND_EVIDENCE_BLOCKLIST`` never match.
     """
     compact_host = re.sub(r"[^a-z0-9]+", "", host)
-    host_tokens = _tokens(host)
+    host_labels = {label for label in host.lower().split(".") if label}
     matches: dict[str, set[str]] = {}
     for service, cfg in services.items():
         aliases = {str(service), *(str(item) for item in cfg.get("aliases") or [])}
@@ -278,10 +281,12 @@ def brand_matches(
                 )
             else:
                 compact = re.sub(r"[^a-z0-9]+", "", alias)
+                if compact in _BRAND_EVIDENCE_BLOCKLIST:
+                    continue
                 if len(compact) >= 5:
                     hit = compact in compact_host
                 elif compact:
-                    hit = compact in host_tokens
+                    hit = compact in host_labels
             if hit:
                 matches.setdefault(str(service), set()).add(alias)
     return {service: sorted(values) for service, values in matches.items()}

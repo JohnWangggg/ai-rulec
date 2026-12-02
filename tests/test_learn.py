@@ -19,6 +19,7 @@ from ai_rulec.learn import (
     LEARNED_FILE,
     analyze_connections,
     annotate_candidates,
+    brand_matches,
     discover_controller,
     fetch_connections,
     process_matches,
@@ -553,6 +554,38 @@ class WatchLearningIntegrationTests(unittest.TestCase):
                 code = cli.main(["watch", "/tmp/p.yaml", "--once"])
         self.assertEqual(code, 0)
         self.assertIn("learned: 2 candidates", output.getvalue())
+
+
+class BrandEvidenceNoiseTest(unittest.TestCase):
+    """Noise patterns measured on real candidate queues (2026-12)."""
+
+    def test_hyphenated_compound_brand_does_not_yield_short_alias(self) -> None:
+        # cdn-go.cn is a CDN provider's compound brand; the hyphen is part of
+        # the word, not a boundary containing the alias ``go``.
+        services = {"goproxy": {"aliases": ["goproxy", "go"], "known_domains": []}}
+        self.assertEqual(brand_matches("weblog.cdn-go.cn", services), {})
+        self.assertEqual(brand_matches("tam.cdn-go.cn", services), {})
+
+    def test_short_alias_still_matches_a_full_dot_label(self) -> None:
+        services = {"goproxy": {"aliases": ["go"], "known_domains": []}}
+        self.assertEqual(brand_matches("go.example.com", services), {"goproxy": ["go"]})
+
+    def test_protocol_subdomain_convention_is_not_brand_evidence(self) -> None:
+        # mcp.<vendor> is the ecosystem-wide MCP server convention; it carries
+        # no signal about which service the host belongs to.
+        services = {"anthropic": {"aliases": ["anthropic", "claude", "mcp"], "known_domains": []}}
+        for host in ("mcp.exa.ai", "mcp.context7.com", "mcp.deepwiki.com"):
+            self.assertEqual(brand_matches(host, services), {}, host)
+
+    def test_long_alias_substring_matching_is_unaffected(self) -> None:
+        services = {"homebrew": {"aliases": ["brew"], "known_domains": []}}
+        self.assertEqual(
+            brand_matches("analytics.brew.sh", services), {"homebrew": ["brew"]}
+        )
+        anthropic = {"anthropic": {"aliases": ["claude"], "known_domains": []}}
+        self.assertEqual(
+            brand_matches("cdn-claude-x.example.com", anthropic), {"anthropic": ["claude"]}
+        )
 
 
 if __name__ == "__main__":
