@@ -19,6 +19,13 @@ for venv in "$SCRIPT_DIR/../.venv/bin/ai-rulec" "$SCRIPT_DIR/../venv/bin/ai-rule
   fi
 done
 
-echo "error: ai-rulec not found on PATH and no project venv exists" >&2
+# repo checkout without any install: the package is importable in place
+SCRIPT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+if [ -f "$SCRIPT_ROOT/ai_rulec/__main__.py" ]; then
+  cd "$SCRIPT_ROOT"
+  exec python3 -m ai_rulec fetch-sources --root "$ROOT"
+fi
+
+echo "error: ai-rulec not found on PATH, no project venv, no repo checkout" >&2
 echo "install with: pip install ai-rulec   (then re-run this script)" >&2
 exit 1
